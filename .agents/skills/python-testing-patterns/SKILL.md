@@ -1,37 +1,43 @@
 ---
 name: python-testing-patterns
-description: Implement comprehensive testing strategies with pytest, fixtures, mocking, and test-driven development. Use when writing Python tests, setting up test suites, or implementing testing best practices.
+description: Implement comprehensive, strictly typed Python tests with pytest, fixtures, mocking, and BDD-style Given-When-Then naming aligned with AGENTS.md. Use when writing unit or integration tests, setting up test fixtures, or debugging failing tests.
 ---
 
 # Python Testing Patterns
 
-Comprehensive guide to implementing robust testing strategies in Python using pytest, fixtures, mocking, parameterization, and test-driven development practices.
+Comprehensive guide to implementing robust testing strategies in Python using `pytest`, fixtures, `responses`, `unittest.mock` / `pytest-mock`, parameterization, and BDD-style naming aligned with `AGENTS.md`.
+
+> **Precedence**: Always follow `AGENTS.md` §4 as the authoritative testing contract. Where generic examples in `resources/implementation-playbook.md` differ, `AGENTS.md` wins.
 
 ## Use this skill when
 
-- Writing unit tests for Python code
-- Setting up test suites and test infrastructure
-- Implementing test-driven development (TDD)
-- Creating integration tests for APIs and services
-- Mocking external dependencies and services
-- Testing async code and concurrent operations
-- Setting up continuous testing in CI/CD
-- Implementing property-based testing
-- Testing database operations
-- Debugging failing tests
+- Writing unit tests in `tests/unit/` or integration tests in `tests/integration/`
+- Designing `pytest` fixtures, parameterization, or isolated HTTP/collaborator mocks
+- Implementing test-driven development (TDD) or adding regression tests for bug fixes
+- Debugging failing tests or improving behavioral coverage
 
 ## Do not use this skill when
 
-- The task is unrelated to python testing patterns
-- You need a different domain or tool outside this scope
+- The task is unrelated to Python testing patterns
+- You are asked to unit-test pure dataclasses/DTOs without custom logic (excluded by `AGENTS.md` §4)
 
 ## Instructions
 
-- Clarify goals, constraints, and required inputs.
-- Apply relevant best practices and validate outcomes.
-- Provide actionable steps and verification.
-- If detailed examples are required, open `resources/implementation-playbook.md`.
+1. **Follow BDD Given-When-Then naming**: Name every test function/method strictly as `test_given_<precondition>_when_<action>_then_<outcome>`.
+2. **Place tests in the right suite**:
+   - `tests/unit/`: Fast, deterministic, completely offline tests with all I/O and external dependencies mocked or injected.
+   - `tests/integration/`: Multi-stage end-to-end orchestration tests using controlled fixtures.
+3. **Test exclusively through public APIs**: Never invoke or inspect private methods (`_method`). Skip unit tests for pure dataclasses/DTOs unless they contain custom validation, state transitions, or computed `@property` logic.
+4. **Cover all 4 mandatory behavioral scenarios** for every behavioral class:
+   - Successful collaboration (valid input + valid dependency outputs)
+   - Internal behavior & state mutations
+   - Dependency failure handling (timeouts, HTTP 4xx/5xx, raised exceptions)
+   - Invalid input handling (`ValueError`, `TypeError`, empty/missing inputs)
+5. **Assert returned data structures thoroughly**: Validate all relevant attribute values of returned objects rather than stopping at a single assertion.
+6. **Keep tests strictly typed (`mypy --strict`)**: Annotate every test function with `-> None` and type helper/stub classes and fixtures cleanly.
+7. **Use the repo's mocking tools**: Prefer `responses` for HTTP mocking and `unittest.mock` / `pytest-mock` or lightweight contract stubs for injected collaborators.
+8. **Open detailed examples when needed**: Refer to `resources/implementation-playbook.md` for `pytest` patterns (fixtures, parameterization, `monkeypatch`, `tmp_path`, HTTP mocking, markers).
 
 ## Resources
 
-- `resources/implementation-playbook.md` for detailed patterns and examples.
+- `resources/implementation-playbook.md` for detailed `pytest` patterns and code examples.

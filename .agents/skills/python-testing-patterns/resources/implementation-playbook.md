@@ -2,6 +2,8 @@
 
 This file contains detailed patterns, checklists, and code samples referenced by the skill.
 
+> **Project Alignment (`AGENTS.md` §4)**: In this repository, tests must pass `mypy --strict` (annotate test functions with `-> None`), exercise only public APIs, skip pure dataclasses/DTOs without logic, assert all relevant attributes of returned data structures, and follow `test_given_<precondition>_when_<action>_then_<outcome>` naming.
+
 # Python Testing Patterns
 
 Comprehensive guide to implementing robust testing strategies in Python using pytest, fixtures, mocking, parameterization, and test-driven development practices.
@@ -49,12 +51,12 @@ Comprehensive guide to implementing robust testing strategies in Python using py
 def add(a, b):
     return a + b
 
-def test_add():
+def test_given_positive_numbers_when_adding_then_returns_sum():
     """Basic test example."""
     result = add(2, 3)
     assert result == 5
 
-def test_add_negative():
+def test_given_negative_and_positive_numbers_when_adding_then_returns_zero():
     """Test with negative numbers."""
     assert add(-1, 1) == 0
 
@@ -87,7 +89,7 @@ class Calculator:
         return a / b
 
 
-def test_addition():
+def test_given_valid_numbers_when_adding_then_returns_sum():
     """Test addition."""
     calc = Calculator()
     assert calc.add(2, 3) == 5
@@ -95,28 +97,28 @@ def test_addition():
     assert calc.add(0, 0) == 0
 
 
-def test_subtraction():
+def test_given_valid_numbers_when_subtracting_then_returns_difference():
     """Test subtraction."""
     calc = Calculator()
     assert calc.subtract(5, 3) == 2
     assert calc.subtract(0, 5) == -5
 
 
-def test_multiplication():
+def test_given_valid_numbers_when_multiplying_then_returns_product():
     """Test multiplication."""
     calc = Calculator()
     assert calc.multiply(3, 4) == 12
     assert calc.multiply(0, 5) == 0
 
 
-def test_division():
+def test_given_non_zero_divisor_when_dividing_then_returns_quotient():
     """Test division."""
     calc = Calculator()
     assert calc.divide(6, 3) == 2
     assert calc.divide(5, 2) == 2.5
 
 
-def test_division_by_zero():
+def test_given_zero_divisor_when_dividing_then_raises_value_error():
     """Test division by zero raises error."""
     calc = Calculator()
     with pytest.raises(ValueError, match="Cannot divide by zero"):
@@ -166,7 +168,7 @@ def db() -> Generator[Database, None, None]:
     database.disconnect()
 
 
-def test_database_query(db):
+def test_given_connected_database_when_querying_users_then_returns_matching_rows(db):
     """Test database query with fixture."""
     results = db.query("SELECT * FROM users")
     assert len(results) == 1
@@ -193,7 +195,7 @@ def api_client(app_config):
     client["session"] = "closed"
 
 
-def test_api_client(api_client):
+def test_given_initialized_api_client_when_inspecting_session_then_is_active_in_debug_mode(api_client):
     """Test using api client fixture."""
     assert api_client["session"] == "active"
     assert api_client["config"]["debug"] is True
@@ -218,7 +220,7 @@ def is_valid_email(email: str) -> bool:
     ("user@domain", False),
     ("", False),
 ])
-def test_email_validation(email, expected):
+def test_given_email_input_when_validating_then_returns_expected_result(email, expected):
     """Test email validation with various inputs."""
     assert is_valid_email(email) == expected
 
@@ -230,7 +232,7 @@ def test_email_validation(email, expected):
     (100, 200, 300),
     (-5, -5, -10),
 ])
-def test_addition_parameterized(a, b, expected):
+def test_given_number_pairs_when_adding_then_returns_expected_sum(a, b, expected):
     """Test addition with multiple parameter sets."""
     from test_calculator import Calculator
     calc = Calculator()
@@ -243,7 +245,7 @@ def test_addition_parameterized(a, b, expected):
     pytest.param(0, False, id="zero"),
     pytest.param(-1, False, id="negative"),
 ])
-def test_is_positive(value, expected):
+def test_given_numeric_value_when_checking_positive_then_returns_expected_flag(value, expected):
     """Test with custom test IDs."""
     assert (value > 0) == expected
 ```
@@ -275,7 +277,7 @@ class APIClient:
         return response.json()
 
 
-def test_get_user_success():
+def test_given_existing_user_id_when_getting_user_then_returns_user_payload():
     """Test successful API call with mock."""
     client = APIClient("https://api.example.com")
 
@@ -291,7 +293,7 @@ def test_get_user_success():
         mock_get.assert_called_once_with("https://api.example.com/users/1")
 
 
-def test_get_user_not_found():
+def test_given_missing_user_id_when_getting_user_then_raises_http_error():
     """Test API call with 404 error."""
     client = APIClient("https://api.example.com")
 
@@ -304,7 +306,7 @@ def test_get_user_not_found():
 
 
 @patch("requests.post")
-def test_create_user(mock_post):
+def test_given_valid_user_payload_when_creating_user_then_posts_json_and_returns_user(mock_post):
     """Test user creation with decorator syntax."""
     client = APIClient("https://api.example.com")
 
@@ -318,6 +320,33 @@ def test_create_user(mock_post):
     mock_post.assert_called_once()
     call_args = mock_post.call_args
     assert call_args.kwargs["json"] == user_data
+```
+
+### Pattern 4b: HTTP Mocking with `responses`
+
+```python
+# test_http_client.py
+import requests
+import responses
+
+
+@responses.activate
+def test_given_http_200_response_when_fetching_repo_then_returns_parsed_payload() -> None:
+    """Mock outbound requests.Session calls cleanly without network access."""
+    responses.add(
+        responses.GET,
+        "https://api.github.com/repos/org/app",
+        json={"id": 42, "full_name": "org/app", "private": True},
+        status=200,
+    )
+
+    resp = requests.get("https://api.github.com/repos/org/app", timeout=5)
+    payload = resp.json()
+
+    assert resp.status_code == 200
+    assert payload["id"] == 42
+    assert payload["full_name"] == "org/app"
+    assert payload["private"] is True
 ```
 
 ### Pattern 5: Testing Exceptions
@@ -335,25 +364,25 @@ def divide(a: float, b: float) -> float:
     return a / b
 
 
-def test_zero_division():
+def test_given_zero_divisor_when_dividing_then_raises_zero_division_error():
     """Test exception is raised for division by zero."""
     with pytest.raises(ZeroDivisionError):
         divide(10, 0)
 
 
-def test_zero_division_with_message():
+def test_given_zero_divisor_when_dividing_then_includes_error_message():
     """Test exception message."""
     with pytest.raises(ZeroDivisionError, match="Division by zero"):
         divide(5, 0)
 
 
-def test_type_error():
+def test_given_non_numeric_argument_when_dividing_then_raises_type_error():
     """Test type error exception."""
     with pytest.raises(TypeError, match="must be numbers"):
         divide("10", 5)
 
 
-def test_exception_info():
+def test_given_non_numeric_string_when_parsing_int_then_raises_value_error_with_details():
     """Test accessing exception info."""
     with pytest.raises(ValueError) as exc_info:
         int("not a number")
@@ -377,7 +406,7 @@ async def fetch_data(url: str) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_fetch_data():
+async def test_given_valid_url_when_fetching_data_async_then_returns_payload():
     """Test async function."""
     result = await fetch_data("https://api.example.com")
     assert result["url"] == "https://api.example.com"
@@ -385,7 +414,7 @@ async def test_fetch_data():
 
 
 @pytest.mark.asyncio
-async def test_concurrent_fetches():
+async def test_given_multiple_urls_when_fetching_concurrently_then_returns_all_results():
     """Test concurrent async operations."""
     urls = ["url1", "url2", "url3"]
     tasks = [fetch_data(url) for url in urls]
@@ -404,7 +433,7 @@ async def async_client():
 
 
 @pytest.mark.asyncio
-async def test_with_async_fixture(async_client):
+async def test_given_async_client_fixture_when_checking_status_then_is_connected(async_client):
     """Test using async fixture."""
     assert async_client["connected"] is True
 ```
@@ -421,20 +450,20 @@ def get_database_url() -> str:
     return os.environ.get("DATABASE_URL", "sqlite:///:memory:")
 
 
-def test_database_url_default():
+def test_given_default_environment_when_getting_database_url_then_returns_non_empty_url():
     """Test default database URL."""
     # Will use actual environment variable if set
     url = get_database_url()
     assert url
 
 
-def test_database_url_custom(monkeypatch):
+def test_given_custom_database_url_env_when_getting_database_url_then_returns_custom_value(monkeypatch):
     """Test custom database URL with monkeypatch."""
     monkeypatch.setenv("DATABASE_URL", "postgresql://localhost/test")
     assert get_database_url() == "postgresql://localhost/test"
 
 
-def test_database_url_not_set(monkeypatch):
+def test_given_unset_database_url_env_when_getting_database_url_then_returns_sqlite_default(monkeypatch):
     """Test when env var is not set."""
     monkeypatch.delenv("DATABASE_URL", raising=False)
     assert get_database_url() == "sqlite:///:memory:"
@@ -450,7 +479,7 @@ class Config:
         return self.api_key
 
 
-def test_monkeypatch_attribute(monkeypatch):
+def test_given_monkeypatched_api_key_when_getting_api_key_then_returns_patched_value(monkeypatch):
     """Test monkeypatching object attributes."""
     config = Config()
     monkeypatch.setattr(config, "api_key", "test-key")
@@ -474,7 +503,7 @@ def load_data(filepath: Path) -> str:
     return filepath.read_text()
 
 
-def test_file_operations(tmp_path):
+def test_given_temp_directory_when_saving_and_loading_file_then_preserves_content(tmp_path):
     """Test file operations with temporary directory."""
     # tmp_path is a pathlib.Path object
     test_file = tmp_path / "test_data.txt"
@@ -490,7 +519,7 @@ def test_file_operations(tmp_path):
     assert data == "Hello, World!"
 
 
-def test_multiple_files(tmp_path):
+def test_given_multiple_files_when_saving_to_temp_directory_then_all_files_are_readable(tmp_path):
     """Test with multiple temporary files."""
     files = {
         "file1.txt": "Content 1",
@@ -561,7 +590,7 @@ def db_backend(request):
     return request.param
 
 
-def test_with_db_backend(db_backend):
+def test_given_parametrized_db_backend_when_running_test_then_uses_supported_backend(db_backend):
     """This test will run 3 times with different backends."""
     print(f"Testing with {db_backend}")
     assert db_backend in ["sqlite", "postgresql", "mysql"]
@@ -580,25 +609,25 @@ def reverse_string(s: str) -> str:
 
 
 @given(st.text())
-def test_reverse_twice_is_original(s):
+def test_given_any_string_when_reversing_twice_then_returns_original(s):
     """Property: reversing twice returns original."""
     assert reverse_string(reverse_string(s)) == s
 
 
 @given(st.text())
-def test_reverse_length(s):
+def test_given_any_string_when_reversing_then_preserves_length(s):
     """Property: reversed string has same length."""
     assert len(reverse_string(s)) == len(s)
 
 
 @given(st.integers(), st.integers())
-def test_addition_commutative(a, b):
+def test_given_any_integers_when_adding_then_is_commutative(a, b):
     """Property: addition is commutative."""
     assert a + b == b + a
 
 
 @given(st.lists(st.integers()))
-def test_sorted_list_properties(lst):
+def test_given_any_integer_list_when_sorting_then_preserves_elements_in_ascending_order(lst):
     """Property: sorted list is ordered."""
     sorted_lst = sorted(lst)
 
@@ -619,33 +648,32 @@ def test_sorted_list_properties(lst):
 
 ```python
 # tests/
-#   __init__.py
-#   conftest.py           # Shared fixtures
-#   test_unit/            # Unit tests
-#     test_models.py
-#     test_utils.py
-#   test_integration/     # Integration tests
-#     test_api.py
-#     test_database.py
-#   test_e2e/            # End-to-end tests
-#     test_workflows.py
+#   conftest.py           # Shared fixtures (optional)
+#   unit/                 # Offline unit tests (mocked I/O, public APIs only)
+#     engine/
+#     origins/
+#     destinations/
+#   integration/          # Multi-stage end-to-end tests
 ```
 
-### Test Naming
+### Test Naming (BDD Given-When-Then)
+
+Test functions and methods should follow the BDD-style pattern:
+`test_given_<precondition>_when_<action>_then_<outcome>`
 
 ```python
-# Good test names
-def test_user_creation_with_valid_data():
-    """Clear name describes what is being tested."""
+# Good test names (BDD Given-When-Then)
+def test_given_valid_user_data_when_creating_user_then_persists_user():
+    """Clear precondition, action, and expected outcome."""
     pass
 
 
-def test_login_fails_with_invalid_password():
-    """Name describes expected behavior."""
+def test_given_invalid_password_when_logging_in_then_returns_unauthorized():
+    """Explicitly documents failure behavior."""
     pass
 
 
-def test_api_returns_404_for_missing_resource():
+def test_given_missing_resource_id_when_fetching_via_api_then_returns_404():
     """Specific about inputs and expected outcomes."""
     pass
 
@@ -659,7 +687,7 @@ def test_user():  # Too vague
     pass
 
 
-def test_function():  # Doesn't explain what's tested
+def test_function():  # Doesn't explain precondition, action, or outcome
     pass
 ```
 
@@ -670,32 +698,32 @@ def test_function():  # Doesn't explain what's tested
 import pytest
 
 @pytest.mark.slow
-def test_slow_operation():
+def test_given_large_workload_when_running_slow_operation_then_completes():
     """Mark slow tests."""
     import time
     time.sleep(2)
 
 
 @pytest.mark.integration
-def test_database_integration():
+def test_given_live_database_when_running_integration_check_then_succeeds():
     """Mark integration tests."""
     pass
 
 
 @pytest.mark.skip(reason="Feature not implemented yet")
-def test_future_feature():
+def test_given_unimplemented_feature_when_invoking_then_is_skipped():
     """Skip tests temporarily."""
     pass
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Unix only test")
-def test_unix_specific():
+def test_given_unix_environment_when_running_platform_check_then_succeeds():
     """Conditional skip."""
     pass
 
 
 @pytest.mark.xfail(reason="Known bug #123")
-def test_known_bug():
+def test_given_known_bug_condition_when_executing_then_is_expected_to_fail():
     """Mark expected failures."""
     assert False
 
@@ -760,7 +788,7 @@ def db_session() -> Session:
     session.close()
 
 
-def test_create_user(db_session):
+def test_given_valid_user_when_committing_to_session_then_assigns_id_and_persists(db_session):
     """Test creating a user."""
     user = User(name="Test User", email="test@example.com")
     db_session.add(user)
@@ -770,7 +798,7 @@ def test_create_user(db_session):
     assert user.name == "Test User"
 
 
-def test_query_user(db_session):
+def test_given_multiple_persisted_users_when_querying_all_then_returns_all_users(db_session):
     """Test querying users."""
     user1 = User(name="User 1", email="user1@example.com")
     user2 = User(name="User 2", email="user2@example.com")
@@ -782,7 +810,7 @@ def test_query_user(db_session):
     assert len(users) == 2
 
 
-def test_unique_email_constraint(db_session):
+def test_given_duplicate_email_when_committing_user_then_raises_integrity_error(db_session):
     """Test unique email constraint."""
     from sqlalchemy.exc import IntegrityError
 
@@ -895,8 +923,8 @@ exclude_lines = [
 ## Best Practices Summary
 
 1. **Write tests first** (TDD) or alongside code
-2. **One assertion per test** when possible
-3. **Use descriptive test names** that explain behavior
+2. **One behavior/scenario per test**; assert all relevant attributes of returned data structures
+3. **Use BDD-style test names** (`test_given_<precondition>_when_<action>_then_<outcome>`) that clearly document behavior
 4. **Keep tests independent** and isolated
 5. **Use fixtures** for setup and teardown
 6. **Mock external dependencies** appropriately

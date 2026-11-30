@@ -80,6 +80,10 @@ class ReportFormatter:
                 mig["origin_snapshot"]["captured_at"] = mig["origin_snapshot"][
                     "captured_at"
                 ].isoformat()
+            for item in rec.get("pipeline_migrations", []):
+                item.pop("rollback_data", None)
+            for item in rec.get("pipeline_rollbacks", []):
+                item.pop("rollback_data", None)
         return json.dumps(payload, indent=2)
 
     @staticmethod

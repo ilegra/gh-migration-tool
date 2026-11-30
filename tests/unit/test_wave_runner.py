@@ -27,7 +27,11 @@ from gh_migration_tool.contracts import (
     UnitStatus,
     WaveContext,
 )
-from gh_migration_tool.runner import WaveRunner, run_origin_lock_operation
+from gh_migration_tool.runner import (
+    WaveRunner,
+    run_origin_lock_operation,
+    run_pipeline_rollback_operation,
+)
 from gh_migration_tool.settings import MigrationSettings
 
 
@@ -842,3 +846,369 @@ class TestWaveRunner:
         assert report.records[0].setup_result is not None
         assert report.records[0].setup_result.passed is False
         assert "boom setup" in report.records[0].error_summary
+
+    def test_given_subsequent_pipeline_migrator_failure_when_running_wave_then_rolls_back_earlier_migrators_in_reverse_order_with_cached_state(
+        self,
+    ) -> None:
+        rollback_order: list[tuple[str, str, Any]] = []
+
+        class _ReversibleMigrator(PipelineMigrator):
+            def __init__(self, migrator_name: str, snapshot: str) -> None:
+                self._name = migrator_name
+                self._snapshot = snapshot
+
+            @property
+            def name(self) -> str:
+                return self._name
+
+            def execute(
+                self,
+                unit: MigrationUnit,
+                migration_result: MigrationStageResult,
+                context: WaveContext,
+            ) -> PipelineMigrationResult:
+                return PipelineMigrationResult(
+                    migrator_name=self.name,
+                    passed=True,
+                    message="mutated",
+                    rollback_data=f"{self._snapshot}:{unit.name}",
+                )
+
+            def rollback(
+                self, unit: MigrationUnit, context: WaveContext
+            ) -> PipelineMigrationResult:
+                saved = context.get_pipeline_state(unit.name, self.name)
+                rollback_order.append((self.name, unit.name, saved))
+                return PipelineMigrationResult(
+                    migrator_name=self.name,
+                    passed=True,
+                    message=f"restored {saved}",
+                )
+
+        class _FailingMigrator(PipelineMigrator):
+            @property
+            def name(self) -> str:
+                return "m3_fail"
+
+            def execute(
+                self,
+                unit: MigrationUnit,
+                migration_result: MigrationStageResult,
+                context: WaveContext,
+            ) -> PipelineMigrationResult:
+                return PipelineMigrationResult(
+                    migrator_name=self.name,
+                    passed=False,
+                    message="m3 failed",
+                )
+
+        runner = WaveRunner(
+            settings=MigrationSettings(MAX_WORKERS=1),
+            pre_checks=[],
+            github_setup=_StubSetup(set()),
+            migrator=_StubMigrator(set()),
+            pipeline_migrators=[
+                _ReversibleMigrator("m1", "snap1"),
+                _ReversibleMigrator("m2", "snap2"),
+                _FailingMigrator(),
+            ],
+            post_checks=[],
+            inventory_client=MagicMock(),
+        )
+
+        report = runner.run([_unit("repo-a")])
+
+        rec = report.records[0]
+        assert rec.status == UnitStatus.PIPELINE_MIGRATION_FAILED
+        assert rollback_order == [
+            ("m2", "repo-a", "snap2:repo-a"),
+            ("m1", "repo-a", "snap1:repo-a"),
+        ]
+        assert [r.migrator_name for r in rec.pipeline_rollbacks] == ["m2", "m1"]
+        assert all(r.passed for r in rec.pipeline_rollbacks)
+        assert all(m.rollback_data is None for m in rec.pipeline_migrations)
+
+    def test_given_already_in_target_state_pipeline_migrator_when_subsequent_migrator_fails_then_skips_rollback_for_noop(
+        self,
+    ) -> None:
+        rolled_back: list[str] = []
+
+        class _NoOpStateMigrator(PipelineMigrator):
+            @property
+            def name(self) -> str:
+                return "m1_noop"
+
+            def execute(
+                self,
+                unit: MigrationUnit,
+                migration_result: MigrationStageResult,
+                context: WaveContext,
+            ) -> PipelineMigrationResult:
+                return PipelineMigrationResult(
+                    migrator_name=self.name,
+                    passed=True,
+                    already_in_target_state=True,
+                    message="already migrated",
+                )
+
+            def rollback(
+                self, unit: MigrationUnit, context: WaveContext
+            ) -> PipelineMigrationResult:
+                rolled_back.append(self.name)
+                return PipelineMigrationResult(self.name, True, message="reverted")
+
+        class _FailingMigrator(PipelineMigrator):
+            @property
+            def name(self) -> str:
+                return "m2_fail"
+
+            def execute(
+                self,
+                unit: MigrationUnit,
+                migration_result: MigrationStageResult,
+                context: WaveContext,
+            ) -> PipelineMigrationResult:
+                return PipelineMigrationResult(self.name, False, message="boom")
+
+        runner = WaveRunner(
+            settings=MigrationSettings(MAX_WORKERS=1),
+            pre_checks=[],
+            github_setup=_StubSetup(set()),
+            migrator=_StubMigrator(set()),
+            pipeline_migrators=[_NoOpStateMigrator(), _FailingMigrator()],
+            post_checks=[],
+            inventory_client=MagicMock(),
+        )
+
+        report = runner.run([_unit("repo-a")])
+
+        assert report.records[0].status == UnitStatus.PIPELINE_MIGRATION_FAILED
+        assert rolled_back == []
+        assert report.records[0].pipeline_rollbacks == []
+
+    def test_given_default_pipeline_migrator_when_rollback_triggered_then_executes_safe_noop(
+        self,
+    ) -> None:
+        class _DefaultRollbackMigrator(PipelineMigrator):
+            @property
+            def name(self) -> str:
+                return "m1_default"
+
+            def execute(
+                self,
+                unit: MigrationUnit,
+                migration_result: MigrationStageResult,
+                context: WaveContext,
+            ) -> PipelineMigrationResult:
+                return PipelineMigrationResult(self.name, True, message="ok")
+
+        class _FailingMigrator(PipelineMigrator):
+            @property
+            def name(self) -> str:
+                return "m2_fail"
+
+            def execute(
+                self,
+                unit: MigrationUnit,
+                migration_result: MigrationStageResult,
+                context: WaveContext,
+            ) -> PipelineMigrationResult:
+                return PipelineMigrationResult(self.name, False, message="failed")
+
+        runner = WaveRunner(
+            settings=MigrationSettings(MAX_WORKERS=1),
+            pre_checks=[],
+            github_setup=_StubSetup(set()),
+            migrator=_StubMigrator(set()),
+            pipeline_migrators=[_DefaultRollbackMigrator(), _FailingMigrator()],
+            post_checks=[],
+            inventory_client=MagicMock(),
+        )
+
+        report = runner.run([_unit("repo-a")])
+
+        rec = report.records[0]
+        assert rec.status == UnitStatus.PIPELINE_MIGRATION_FAILED
+        assert len(rec.pipeline_rollbacks) == 1
+        assert rec.pipeline_rollbacks[0].migrator_name == "m1_default"
+        assert rec.pipeline_rollbacks[0].passed is True
+        assert rec.pipeline_rollbacks[0].already_in_target_state is True
+
+    def test_given_failing_and_exploding_rollbacks_when_pipeline_fails_then_records_all_rollbacks_and_appends_error_summary(
+        self,
+    ) -> None:
+        class _FirstMigrator(PipelineMigrator):
+            @property
+            def name(self) -> str:
+                return "m1"
+
+            def execute(
+                self,
+                unit: MigrationUnit,
+                migration_result: MigrationStageResult,
+                context: WaveContext,
+            ) -> PipelineMigrationResult:
+                return PipelineMigrationResult(self.name, True, message="ok")
+
+            def rollback(
+                self, unit: MigrationUnit, context: WaveContext
+            ) -> PipelineMigrationResult:
+                return PipelineMigrationResult(
+                    self.name, False, message="m1 rollback denied"
+                )
+
+        class _SecondMigrator(PipelineMigrator):
+            @property
+            def name(self) -> str:
+                return "m2"
+
+            def execute(
+                self,
+                unit: MigrationUnit,
+                migration_result: MigrationStageResult,
+                context: WaveContext,
+            ) -> PipelineMigrationResult:
+                return PipelineMigrationResult(self.name, True, message="ok")
+
+            def rollback(
+                self, unit: MigrationUnit, context: WaveContext
+            ) -> PipelineMigrationResult:
+                raise RuntimeError("m2 rollback crashed")
+
+        class _ThirdFailingMigrator(PipelineMigrator):
+            @property
+            def name(self) -> str:
+                return "m3"
+
+            def execute(
+                self,
+                unit: MigrationUnit,
+                migration_result: MigrationStageResult,
+                context: WaveContext,
+            ) -> PipelineMigrationResult:
+                return PipelineMigrationResult(self.name, False, message="m3 failed")
+
+        runner = WaveRunner(
+            settings=MigrationSettings(MAX_WORKERS=1),
+            pre_checks=[],
+            github_setup=_StubSetup(set()),
+            migrator=_StubMigrator(set()),
+            pipeline_migrators=[
+                _FirstMigrator(),
+                _SecondMigrator(),
+                _ThirdFailingMigrator(),
+            ],
+            post_checks=[],
+            inventory_client=MagicMock(),
+        )
+
+        report = runner.run([_unit("repo-a")])
+
+        rec = report.records[0]
+        assert rec.status == UnitStatus.PIPELINE_MIGRATION_FAILED
+        assert [r.migrator_name for r in rec.pipeline_rollbacks] == ["m2", "m1"]
+        assert all(not r.passed for r in rec.pipeline_rollbacks)
+        assert "Pipeline rollback failed (m2): m2 rollback crashed" in rec.error_summary
+        assert "Pipeline rollback failed (m1): m1 rollback denied" in rec.error_summary
+
+
+class TestWaveContextState:
+    def test_given_state_reader_when_getting_pipeline_state_then_returns_value_or_default(
+        self,
+    ) -> None:
+        store = {("repo-a", "jenkins"): "<xml/>"}
+        ctx = WaveContext(
+            settings=MigrationSettings(),
+            state_reader=lambda u, m: store.get((u, m)),
+        )
+
+        assert ctx.get_pipeline_state("repo-a", "jenkins") == "<xml/>"
+        assert ctx.get_pipeline_state("repo-a", "missing", default="fallback") == (
+            "fallback"
+        )
+
+    def test_given_no_state_reader_when_getting_pipeline_state_then_returns_default(
+        self,
+    ) -> None:
+        ctx = WaveContext(settings=MigrationSettings())
+
+        assert ctx.get_pipeline_state("repo-a", "jenkins") is None
+        assert ctx.get_pipeline_state("repo-a", "jenkins", default="none") == "none"
+
+    def test_given_empty_unit_or_migrator_name_when_getting_pipeline_state_then_raises_value_error(
+        self,
+    ) -> None:
+        ctx = WaveContext(settings=MigrationSettings())
+
+        with pytest.raises(ValueError, match="non-empty"):
+            ctx.get_pipeline_state("", "jenkins")
+        with pytest.raises(ValueError, match="non-empty"):
+            ctx.get_pipeline_state("repo-a", "")
+
+
+class TestRunPipelineRollbackOperation:
+    def test_given_multiple_migrators_when_running_pipeline_rollback_operation_then_runs_in_reverse_and_isolates_exceptions(
+        self,
+    ) -> None:
+        order: list[str] = []
+
+        class _OkRollback(PipelineMigrator):
+            @property
+            def name(self) -> str:
+                return "m1"
+
+            def execute(
+                self,
+                unit: MigrationUnit,
+                migration_result: MigrationStageResult,
+                context: WaveContext,
+            ) -> PipelineMigrationResult:
+                return PipelineMigrationResult(self.name, True)
+
+            def rollback(
+                self, unit: MigrationUnit, context: WaveContext
+            ) -> PipelineMigrationResult:
+                order.append(f"{self.name}:{unit.name}")
+                return PipelineMigrationResult(self.name, True, message="ok")
+
+        class _BoomRollback(PipelineMigrator):
+            @property
+            def name(self) -> str:
+                return "m2"
+
+            def execute(
+                self,
+                unit: MigrationUnit,
+                migration_result: MigrationStageResult,
+                context: WaveContext,
+            ) -> PipelineMigrationResult:
+                return PipelineMigrationResult(self.name, True)
+
+            def rollback(
+                self, unit: MigrationUnit, context: WaveContext
+            ) -> PipelineMigrationResult:
+                order.append(f"{self.name}:{unit.name}")
+                raise RuntimeError("rollback boom")
+
+        ctx = WaveContext(settings=MigrationSettings())
+        results = run_pipeline_rollback_operation(
+            [_OkRollback(), _BoomRollback()],
+            [_unit("repo-a")],
+            ctx,
+            max_workers=1,
+        )
+
+        assert order == ["m2:repo-a", "m1:repo-a"]
+        assert [r.migrator_name for r in results["repo-a"]] == ["m2", "m1"]
+        assert results["repo-a"][0].passed is False
+        assert "rollback boom" in results["repo-a"][0].message
+        assert results["repo-a"][1].passed is True
+
+    def test_given_empty_units_or_migrators_when_running_pipeline_rollback_operation_then_returns_empty_dict(
+        self,
+    ) -> None:
+        ctx = WaveContext(settings=MigrationSettings())
+        assert (
+            run_pipeline_rollback_operation([], [_unit("repo-a")], ctx, max_workers=1)
+            == {}
+        )

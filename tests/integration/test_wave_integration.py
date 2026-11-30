@@ -437,3 +437,99 @@ units:
     assert report.records[0].origin_lock_result is None
     assert report.records[0].origin_unlock_result is None
     inv_client.update_progress.assert_called_once()
+
+
+def test_given_reversible_pipeline_migrator_when_subsequent_pipeline_migrator_fails_then_restores_previous_config_from_wave_context(
+    tmp_path: Path,
+) -> None:
+    manifest = tmp_path / "wave_pipeline_rollback.yaml"
+    manifest.write_text(
+        """
+units:
+  - name: service-api
+    origin_url: https://bitbucket.org/acme-ws/service-api.git
+    destination_url: https://github.com/acme/service-api.git
+""",
+        encoding="utf-8",
+    )
+
+    jenkins_configs: dict[str, str] = {
+        "service-api": "<project><scm>BitbucketSCMSource</scm></project>"
+    }
+
+    class _JenkinsScmMigrator(PipelineMigrator):
+        @property
+        def name(self) -> str:
+            return "jenkins_scm_update"
+
+        def execute(
+            self,
+            unit: MigrationUnit,
+            migration_result: MigrationStageResult,
+            context: WaveContext,
+        ) -> PipelineMigrationResult:
+            previous_xml = jenkins_configs[unit.name]
+            jenkins_configs[unit.name] = "<project><scm>GitHubSCMSource</scm></project>"
+            return PipelineMigrationResult(
+                migrator_name=self.name,
+                passed=True,
+                message="Updated Jenkins SCM to GitHub",
+                rollback_data=previous_xml,
+            )
+
+        def rollback(
+            self, unit: MigrationUnit, context: WaveContext
+        ) -> PipelineMigrationResult:
+            previous_xml = context.get_pipeline_state(unit.name, self.name)
+            if not isinstance(previous_xml, str):
+                return PipelineMigrationResult(
+                    migrator_name=self.name,
+                    passed=False,
+                    message="Missing cached Jenkins config.xml",
+                )
+            jenkins_configs[unit.name] = previous_xml
+            return PipelineMigrationResult(
+                migrator_name=self.name,
+                passed=True,
+                message="Restored Jenkins config.xml",
+            )
+
+    class _FailingFollowUpMigrator(PipelineMigrator):
+        @property
+        def name(self) -> str:
+            return "webhook_migrator"
+
+        def execute(
+            self,
+            unit: MigrationUnit,
+            migration_result: MigrationStageResult,
+            context: WaveContext,
+        ) -> PipelineMigrationResult:
+            return PipelineMigrationResult(
+                migrator_name=self.name,
+                passed=False,
+                message="Webhook registration failed",
+            )
+
+    units = FileWaveLoader().load(manifest)
+    inv_client = MagicMock()
+    runner = WaveRunner(
+        settings=MigrationSettings(),
+        pre_checks=[_PassPre()],
+        github_setup=_PassSetup(),
+        migrator=_PassMigrator(),
+        pipeline_migrators=[_JenkinsScmMigrator(), _FailingFollowUpMigrator()],
+        post_checks=[_PassPost()],
+        inventory_client=inv_client,
+    )
+
+    report = runner.run(units)
+
+    assert report.status_counts[UnitStatus.PIPELINE_MIGRATION_FAILED] == 1
+    assert (
+        jenkins_configs["service-api"]
+        == "<project><scm>BitbucketSCMSource</scm></project>"
+    )
+    assert len(report.records[0].pipeline_rollbacks) == 1
+    assert report.records[0].pipeline_rollbacks[0].passed is True
+    inv_client.update_progress.assert_not_called()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -101,8 +102,10 @@ class PipelineMigrationResult:
 
     migrator_name: str
     passed: bool
+    already_in_target_state: bool = False
     message: str = ""
     details: dict[str, Any] = field(default_factory=dict)
+    rollback_data: Any = field(default=None, repr=False)
 
 
 @dataclass
@@ -137,6 +140,7 @@ class UnitExecutionRecord:
     setup_result: SetupResult | None = None
     migration_result: MigrationStageResult | None = None
     pipeline_migrations: list[PipelineMigrationResult] = field(default_factory=list)
+    pipeline_rollbacks: list[PipelineMigrationResult] = field(default_factory=list)
     post_checks: list[CheckResult] = field(default_factory=list)
     origin_lock_result: OriginLockResult | None = None
     origin_unlock_result: OriginLockResult | None = None
@@ -162,9 +166,22 @@ class WaveContext:
         self,
         settings: MigrationSettings,
         github_token_provider: TokenProvider | None = None,
+        state_reader: Callable[[str, str], Any] | None = None,
     ) -> None:
         self.settings = settings
         self.github_token_provider = github_token_provider
+        self._state_reader = state_reader
+
+    def get_pipeline_state(
+        self, unit_name: str, migrator_name: str, default: Any = None
+    ) -> Any:
+        """Read-only lookup for WaveRunner-cached state for a unit and migrator."""
+        if not unit_name or not migrator_name:
+            raise ValueError("unit_name and migrator_name must be non-empty strings.")
+        if self._state_reader is None:
+            return default
+        value = self._state_reader(unit_name, migrator_name)
+        return default if value is None else value
 
 
 class WaveLoader(ABC):
@@ -244,6 +261,25 @@ class PipelineMigrator(ABC):
         context: WaveContext,
     ) -> PipelineMigrationResult:
         """Execute a mutating post-migration step for a single Migration Unit."""
+
+    def rollback(
+        self,
+        unit: MigrationUnit,
+        context: WaveContext,
+    ) -> PipelineMigrationResult:
+        """Revert mutations made by execute() for a single Migration Unit.
+
+        Defaults to a no-op for backwards compatibility. Subclasses that mutate
+        external systems should override this method and retrieve any
+        pre-mutation data returned via ``PipelineMigrationResult.rollback_data``
+        using ``context.get_pipeline_state(unit.name, self.name)``.
+        """
+        return PipelineMigrationResult(
+            migrator_name=self.name,
+            passed=True,
+            already_in_target_state=True,
+            message="No rollback implemented.",
+        )
 
 
 class PostCheck(ABC):

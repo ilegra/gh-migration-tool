@@ -9,6 +9,7 @@ from gh_migration_tool.contracts import (
     MigrationStageResult,
     MigrationUnit,
     OriginSnapshot,
+    PipelineMigrationResult,
     UnitExecutionRecord,
     UnitStatus,
 )
@@ -151,3 +152,45 @@ class TestReportFormatter:
         assert "POST_CHECK_FAILED" not in console
         assert "  [SUCCEEDED] service-a" in console
         assert "  [MIGRATION_FAILED] service-b - sync error" in console
+
+    def test_given_pipeline_rollbacks_and_rollback_data_when_formatting_json_then_serializes_rollbacks_and_omits_rollback_data(
+        self,
+    ) -> None:
+        records = [
+            UnitExecutionRecord(
+                unit=_unit("service-a"),
+                status=UnitStatus.PIPELINE_MIGRATION_FAILED,
+                pipeline_migrations=[
+                    PipelineMigrationResult(
+                        migrator_name="jenkins_scm",
+                        passed=True,
+                        already_in_target_state=False,
+                        message="updated",
+                        rollback_data=object(),
+                    ),
+                ],
+                pipeline_rollbacks=[
+                    PipelineMigrationResult(
+                        migrator_name="jenkins_scm",
+                        passed=True,
+                        already_in_target_state=False,
+                        message="restored",
+                        rollback_data=object(),
+                    ),
+                ],
+            ),
+        ]
+        report = build_wave_report(
+            started_at=STARTED, finished_at=FINISHED, records=records
+        )
+
+        payload = json.loads(ReportFormatter.to_json(report))
+        rec = payload["records"][0]
+
+        assert len(rec["pipeline_migrations"]) == 1
+        assert "rollback_data" not in rec["pipeline_migrations"][0]
+        assert rec["pipeline_migrations"][0]["already_in_target_state"] is False
+        assert len(rec["pipeline_rollbacks"]) == 1
+        assert "rollback_data" not in rec["pipeline_rollbacks"][0]
+        assert rec["pipeline_rollbacks"][0]["migrator_name"] == "jenkins_scm"
+        assert rec["pipeline_rollbacks"][0]["passed"] is True

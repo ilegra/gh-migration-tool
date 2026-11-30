@@ -40,7 +40,7 @@ from gh_migration_tool.origins import (
     JenkinsJobPreCheck,
     JenkinsTriggerPostCheck,
 )
-from gh_migration_tool.runner import WaveRunner
+from gh_migration_tool.runner import WaveRunner, run_pipeline_rollback_operation
 from gh_migration_tool.settings import MigrationSettings
 
 __version__ = "0.1.0"
@@ -81,4 +81,5 @@ __all__ = [
     "WaveReport",
     "WaveRunner",
     "__version__",
+    "run_pipeline_rollback_operation",
 ]

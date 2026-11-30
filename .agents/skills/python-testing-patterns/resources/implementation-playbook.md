@@ -656,6 +656,24 @@ def test_given_any_integer_list_when_sorting_then_preserves_elements_in_ascendin
 #   integration/          # Multi-stage end-to-end tests
 ```
 
+### Class-Based Test Organization (Mirroring Implementation)
+
+When possible, split unit tests by class (`class Test<ClassName>:`), following the same structure as the implementation. Each behavioral class in a module gets its own test class, while function-only modules may remain module-level test functions or group related helper tests under a descriptive `Test<HelperName>` class.
+
+```python
+class TestGitHubApiSetup:
+    def test_given_missing_repo_when_running_setup_then_creates_repo(self) -> None:
+        ...
+
+    def test_given_missing_token_provider_when_running_setup_then_returns_failed(self) -> None:
+        ...
+
+
+class TestVerifyRepoExistsGitHubSetup:
+    def test_given_existing_repo_when_verifying_setup_then_passes(self) -> None:
+        ...
+```
+
 ### Test Naming (BDD Given-When-Then)
 
 Test functions and methods should follow the BDD-style pattern:
@@ -925,7 +943,8 @@ exclude_lines = [
 1. **Write tests first** (TDD) or alongside code
 2. **One behavior/scenario per test**; assert all relevant attributes of returned data structures
 3. **Use BDD-style test names** (`test_given_<precondition>_when_<action>_then_<outcome>`) that clearly document behavior
-4. **Keep tests independent** and isolated
+4. **Mirror implementation structure with test classes** (`class Test<ClassName>:`) whenever testing class-based implementations
+5. **Keep tests independent** and isolated
 5. **Use fixtures** for setup and teardown
 6. **Mock external dependencies** appropriately
 7. **Parametrize tests** to reduce duplication

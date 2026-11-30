@@ -304,3 +304,30 @@ def test_given_unconfigured_github_app_when_running_cli_then_passes_none_token_p
     assert exit_code == 0
     provider_cls.assert_not_called()
     assert runner_cls.call_args.kwargs["token_provider"] is None
+
+
+def test_given_github_app_ids_without_private_key_when_running_cli_then_passes_none_token_provider(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manifest = _write_manifest(tmp_path)
+    monkeypatch.setenv("GOOGLE_SPREADSHEET_ID", "sheet-123")
+    monkeypatch.setenv("GITHUB_APP_ID", "12345")
+    monkeypatch.setenv("GITHUB_APP_INSTALLATION_ID", "67890")
+    monkeypatch.setenv("GITHUB_APP_PRIVATE_KEY", "")
+    monkeypatch.delenv("GITHUB_APP_PRIVATE_KEY_PATH", raising=False)
+    mock_runner = MagicMock()
+    mock_runner.run.return_value = _report(UnitStatus.SUCCEEDED)
+
+    with (
+        patch("gh_migration_tool.cli.Inventory", return_value=MagicMock()),
+        patch("gh_migration_tool.cli.GitHubAppTokenProvider") as provider_cls,
+        patch(
+            "gh_migration_tool.cli.WaveRunner", return_value=mock_runner
+        ) as runner_cls,
+    ):
+        exit_code = main(["run", str(manifest)])
+
+    assert exit_code == 0
+    provider_cls.assert_not_called()
+    assert runner_cls.call_args.kwargs["token_provider"] is None

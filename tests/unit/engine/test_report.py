@@ -6,66 +6,148 @@ import json
 from datetime import datetime, timezone
 
 from gh_migration_tool.contracts import (
+    MigrationStageResult,
     MigrationUnit,
+    OriginSnapshot,
     UnitExecutionRecord,
     UnitStatus,
 )
 from gh_migration_tool.engine.report import ReportFormatter, build_wave_report
 
+STARTED = datetime(2026, 11, 15, 10, 0, 0, tzinfo=timezone.utc)
+FINISHED = datetime(2026, 11, 15, 10, 5, 0, tzinfo=timezone.utc)
 
-def test_given_execution_records_when_building_and_formatting_report_then_renders_all_formats() -> (
-    None
-):
-    unit_ok = MigrationUnit(
-        name="service-a",
-        origin_url="https://dev.azure.com/org/p/_git/service-a",
-        destination_url="https://github.com/org/service-a.git",
-    )
-    unit_fail = MigrationUnit(
-        name="service-b",
-        origin_url="https://dev.azure.com/org/p/_git/service-b",
-        destination_url="https://github.com/org/service-b.git",
-    )
-    started = datetime(2026, 11, 15, 10, 0, 0, tzinfo=timezone.utc)
-    finished = datetime(2026, 11, 15, 10, 5, 0, tzinfo=timezone.utc)
-    records = [
-        UnitExecutionRecord(unit=unit_ok, status=UnitStatus.SUCCEEDED),
-        UnitExecutionRecord(
-            unit=unit_fail,
-            status=UnitStatus.MIGRATION_FAILED,
-            error_summary="sync error",
-        ),
-    ]
 
-    report = build_wave_report(
-        started_at=started, finished_at=finished, records=records
+def _unit(name: str) -> MigrationUnit:
+    return MigrationUnit(
+        name=name,
+        origin_url=f"https://dev.azure.com/org/p/_git/{name}",
+        destination_url=f"https://github.com/org/{name}.git",
     )
 
-    assert report.started_at == started
-    assert report.finished_at == finished
-    assert report.total_units == 2
-    assert report.records == records
-    assert report.status_counts == {
-        UnitStatus.SUCCEEDED: 1,
-        UnitStatus.PRE_CHECK_FAILED: 0,
-        UnitStatus.BLOCKED_BY_GROUP: 0,
-        UnitStatus.GITHUB_SETUP_FAILED: 0,
-        UnitStatus.MIGRATION_FAILED: 1,
-        UnitStatus.PIPELINE_MIGRATION_FAILED: 0,
-        UnitStatus.POST_CHECK_FAILED: 0,
-        UnitStatus.ORIGIN_LOCK_FAILED: 0,
-        UnitStatus.INVENTORY_UPDATE_FAILED: 0,
-    }
 
-    md = ReportFormatter.to_markdown(report)
-    js = json.loads(ReportFormatter.to_json(report))
-    console = ReportFormatter.to_console(report)
+class TestBuildWaveReport:
+    def test_given_execution_records_when_building_wave_report_then_aggregates_status_counts(
+        self,
+    ) -> None:
+        records = [
+            UnitExecutionRecord(unit=_unit("service-a"), status=UnitStatus.SUCCEEDED),
+            UnitExecutionRecord(
+                unit=_unit("service-b"),
+                status=UnitStatus.MIGRATION_FAILED,
+                error_summary="sync error",
+            ),
+        ]
 
-    assert "service-a" in md
-    assert "`SUCCEEDED`: 1" in md
-    assert "`MIGRATION_FAILED`: 1" in md
-    assert js["total_units"] == 2
-    assert js["status_counts"]["SUCCEEDED"] == 1
-    assert js["status_counts"]["MIGRATION_FAILED"] == 1
-    assert "[SUCCEEDED] service-a" in console
-    assert "[MIGRATION_FAILED] service-b - sync error" in console
+        report = build_wave_report(
+            started_at=STARTED, finished_at=FINISHED, records=records
+        )
+
+        assert report.started_at == STARTED
+        assert report.finished_at == FINISHED
+        assert report.total_units == 2
+        assert report.records == records
+        assert report.status_counts == {
+            UnitStatus.SUCCEEDED: 1,
+            UnitStatus.PRE_CHECK_FAILED: 0,
+            UnitStatus.BLOCKED_BY_GROUP: 0,
+            UnitStatus.GITHUB_SETUP_FAILED: 0,
+            UnitStatus.MIGRATION_FAILED: 1,
+            UnitStatus.PIPELINE_MIGRATION_FAILED: 0,
+            UnitStatus.POST_CHECK_FAILED: 0,
+            UnitStatus.ORIGIN_LOCK_FAILED: 0,
+            UnitStatus.INVENTORY_UPDATE_FAILED: 0,
+        }
+
+    def test_given_empty_records_when_building_wave_report_then_returns_zero_counts(
+        self,
+    ) -> None:
+        report = build_wave_report(started_at=STARTED, finished_at=FINISHED, records=[])
+
+        assert report.started_at == STARTED
+        assert report.finished_at == FINISHED
+        assert report.total_units == 0
+        assert report.records == []
+        assert all(count == 0 for count in report.status_counts.values())
+
+
+class TestReportFormatter:
+    def test_given_wave_report_with_special_chars_when_formatting_markdown_then_escapes_pipes_and_newlines(
+        self,
+    ) -> None:
+        records = [
+            UnitExecutionRecord(unit=_unit("service-a"), status=UnitStatus.SUCCEEDED),
+            UnitExecutionRecord(
+                unit=_unit("service-b"),
+                status=UnitStatus.MIGRATION_FAILED,
+                error_summary="line 1\nerr | detail",
+            ),
+        ]
+        report = build_wave_report(
+            started_at=STARTED, finished_at=FINISHED, records=records
+        )
+
+        md = ReportFormatter.to_markdown(report)
+
+        assert "# Migration Wave Report" in md
+        assert "`SUCCEEDED`: 1" in md
+        assert "`MIGRATION_FAILED`: 1" in md
+        assert "| service-a | `SUCCEEDED` | — |" in md
+        assert "| service-b | `MIGRATION_FAILED` | line 1 err \\| detail |" in md
+
+    def test_given_wave_report_with_origin_snapshot_when_formatting_json_then_serializes_datetimes_and_enums(
+        self,
+    ) -> None:
+        captured = datetime(2026, 11, 15, 10, 1, 0, tzinfo=timezone.utc)
+        records = [
+            UnitExecutionRecord(
+                unit=_unit("service-a"),
+                status=UnitStatus.SUCCEEDED,
+                migration_result=MigrationStageResult(
+                    unit_name="service-a",
+                    passed=True,
+                    origin_snapshot=OriginSnapshot(
+                        captured_at=captured, branch_heads={"main": "abc123"}
+                    ),
+                ),
+            ),
+        ]
+        report = build_wave_report(
+            started_at=STARTED, finished_at=FINISHED, records=records
+        )
+
+        payload = json.loads(ReportFormatter.to_json(report))
+
+        assert payload["started_at"] == STARTED.isoformat()
+        assert payload["finished_at"] == FINISHED.isoformat()
+        assert payload["total_units"] == 1
+        assert payload["status_counts"]["SUCCEEDED"] == 1
+        assert payload["records"][0]["status"] == "SUCCEEDED"
+        assert (
+            payload["records"][0]["migration_result"]["origin_snapshot"]["captured_at"]
+            == captured.isoformat()
+        )
+
+    def test_given_wave_report_when_formatting_console_then_renders_non_zero_statuses_and_unit_lines(
+        self,
+    ) -> None:
+        records = [
+            UnitExecutionRecord(unit=_unit("service-a"), status=UnitStatus.SUCCEEDED),
+            UnitExecutionRecord(
+                unit=_unit("service-b"),
+                status=UnitStatus.MIGRATION_FAILED,
+                error_summary="sync error",
+            ),
+        ]
+        report = build_wave_report(
+            started_at=STARTED, finished_at=FINISHED, records=records
+        )
+
+        console = ReportFormatter.to_console(report)
+
+        assert "Migration Wave Complete (2 units)" in console
+        assert "  SUCCEEDED: 1" in console
+        assert "  MIGRATION_FAILED: 1" in console
+        assert "POST_CHECK_FAILED" not in console
+        assert "  [SUCCEEDED] service-a" in console
+        assert "  [MIGRATION_FAILED] service-b - sync error" in console

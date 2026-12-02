@@ -94,7 +94,57 @@ jobs:
         run: poetry install --with dev
 
       - name: Run Unit Tests
-        run: poetry run pytest tests/unit -v --cov=gh_migration_tool --cov-report=term-missing
+        run: poetry run pytest tests/unit -v --cov=gh_migration_tool --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=0
+
+      - name: Upload Coverage Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: |
+            .coverage
+            coverage.xml
+          retention-days: 1
+
+  coverage-gate:
+    name: Coverage Gate
+    needs: [filter, unit-tests]
+    if: needs.filter.outputs.code == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+          cache: "pip"
+
+      - name: Install Poetry
+        run: curl -sSL https://install.python-poetry.org | python3 -
+
+      - name: Configure Poetry Path
+        run: echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Install dependencies
+        run: poetry install --with dev
+
+      - name: Download Coverage Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage-report
+
+      - name: Enforce Total Coverage Gate (80%)
+        run: poetry run coverage report --fail-under=80
+
+      - name: Enforce PR Diff Coverage Gate (80%)
+        if: github.event_name == 'pull_request'
+        run: |
+          poetry run diff-cover coverage.xml \
+            --compare-branch="origin/${{ github.base_ref }}" \
+            --fail-under=80
 
   integration-tests:
     name: Integration Tests
@@ -227,7 +277,7 @@ jobs:
 
   ci-gate:
     name: CI Quality & Security Gate Summary
-    needs: [filter, lint-and-format, unit-tests, integration-tests, security-gitleaks, security-sast, security-codeql]
+    needs: [filter, lint-and-format, unit-tests, coverage-gate, integration-tests, security-gitleaks, security-sast, security-codeql]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -236,6 +286,7 @@ jobs:
           echo "Checking gate results..."
           for RESULT in "${{ needs.lint-and-format.result }}" \
                         "${{ needs.unit-tests.result }}" \
+                        "${{ needs.coverage-gate.result }}" \
                         "${{ needs.integration-tests.result }}" \
                         "${{ needs.security-gitleaks.result }}" \
                         "${{ needs.security-sast.result }}" \

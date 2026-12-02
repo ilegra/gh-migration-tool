@@ -16,7 +16,7 @@ from gh_migration_tool.destinations.github import GitHubAppTokenProvider
 from gh_migration_tool.engine.loader import FileWaveLoader
 from gh_migration_tool.engine.report import ReportFormatter
 from gh_migration_tool.origins.bitbucket_cloud import BitbucketCloudOriginLock
-from gh_migration_tool.runner import WaveRunner, run_origin_lock_operation
+from gh_migration_tool.runner import MigrationTool, run_origin_lock_operation
 from gh_migration_tool.settings import MigrationSettings
 
 logger = logging.getLogger(__name__)
@@ -87,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         token_provider = _build_token_provider(settings)
         origin_lock = _build_origin_lock(args.origin_lock)
-        runner = WaveRunner(settings=settings, inventory_client=inventory_client, token_provider=token_provider, origin_lock=origin_lock)
+        runner = MigrationTool(settings=settings, inventory_client=inventory_client, token_provider=token_provider, origin_lock=origin_lock)
         report = runner.run(args.manifest)
 
         if args.format == "markdown":

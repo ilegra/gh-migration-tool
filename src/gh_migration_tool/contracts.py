@@ -170,7 +170,7 @@ class WaveContext:
         self._state_reader = state_reader
 
     def get_pipeline_state(self, unit_name: str, migrator_name: str, default: Any = None) -> Any:
-        """Read-only lookup for WaveRunner-cached state for a unit and migrator."""
+        """Read-only lookup for MigrationTool-cached state for a unit and migrator."""
         if not unit_name or not migrator_name:
             raise ValueError("unit_name and migrator_name must be non-empty strings.")
         if self._state_reader is None:

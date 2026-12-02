@@ -67,7 +67,7 @@ Any new commit on a migrated branch or any new branch created on the origin SCM 
 _Avoid_: Out-of-sync, race condition, delta
 
 **Origin Lock**:
-An optional reversible stage (Step 5.5) executed after Post-checks pass and before Inventory Update that locks the origin repository against writes (e.g., via `BitbucketCloudOriginLock` adding a global `"push"` branch restriction) and implements a matching `unlock()` operation to restore the repository to its previous writable state. If locking fails, the unit is marked `ORIGIN_LOCK_FAILED` and Inventory Update is skipped. If Inventory Update fails after a unit was locked during the run, `WaveRunner` automatically calls `unlock()` to roll back the lock.
+An optional reversible stage (Step 5.5) executed after Post-checks pass and before Inventory Update that locks the origin repository against writes (e.g., via `BitbucketCloudOriginLock` adding a global `"push"` branch restriction) and implements a matching `unlock()` operation to restore the repository to its previous writable state. If locking fails, the unit is marked `ORIGIN_LOCK_FAILED` and Inventory Update is skipped. If Inventory Update fails after a unit was locked during the run, `UnitRunner` automatically calls `unlock()` to roll back the lock.
 _Avoid_: Deletion, archival, teardown, one-way deactivation
 
 **Inventory Update**:

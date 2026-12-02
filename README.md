@@ -47,17 +47,16 @@ For canonical domain terminology (`Migration Unit`, `Migration Wave`, `Wave Mani
 
 ### Wave Execution Lifecycle
 
-The `WaveRunner` orchestrates a wave through **sequential stage barriers** combined with **parallel per-unit execution** (controlled by `MAX_WORKERS` via `ThreadPoolExecutor`):
+The `MigrationTool` loads a wave manifest and dispatches `UnitRunner` **in parallel per unit** (controlled by `MAX_WORKERS` via `ThreadPoolExecutor`), executing each unit's full lifecycle and rollbacks independently:
 
 ```mermaid
 flowchart TD
     Start(["Wave Manifest (YAML / JSON)"]) --> Load["FileWaveLoader.load() -> list[MigrationUnit]"]
-    Load --> S1["Stage 1: Pre-checks (Parallel per Unit)<br/>Extensible: list[PreCheck]"]
+    Load --> Pool["MigrationTool: Parallel Per-Unit Dispatch (UnitRunner)"]
+    Pool --> S1["Stage 1: Pre-checks<br/>Extensible: list[PreCheck]"]
 
-    S1 --> S2{"Stage 2: Prepare (Core Barrier)<br/>Evaluate Pre-checks & Atomic Groups"}
-    S2 -- "Pre-check failed" --> F1["UnitStatus.PRE_CHECK_FAILED"]
-    S2 -- "Group member failed" --> F2["UnitStatus.BLOCKED_BY_GROUP"]
-    S2 -- "All checks passed" --> S3["Stage 3: GitHub Setup (Wave / Parallel)<br/>Extensible: GitHubSetup.setup_wave()"]
+    S1 -- "Pre-check failed" --> F1["UnitStatus.PRE_CHECK_FAILED"]
+    S1 -- "All checks passed" --> S3["Stage 2: GitHub Setup<br/>Extensible: GitHubSetup.setup_unit()"]
 
     S3 -- "Setup failed" --> F3["UnitStatus.GITHUB_SETUP_FAILED"]
     S3 -- "Setup passed" --> S4["Stage 4: Migration (Parallel per Unit)<br/>Extensible: Migrator.migrate()<br/>Captures OriginSnapshot"]
@@ -71,7 +70,7 @@ flowchart TD
     S6 -- "Update failed" --> F6["UnitStatus.INVENTORY_UPDATE_FAILED"]
     S6 -- "Update passed" --> OK["UnitStatus.SUCCEEDED"]
 
-    F1 & F2 & F3 & F4 & F5 & F6 & OK --> S7["Stage 7: Migration Report (Core)<br/>Console / Markdown / JSON"]
+    F1 & F3 & F4 & F5 & F6 & OK --> S7["Migration Report (Core)<br/>Console / Markdown / JSON"]
 ```
 
 ### Component & Extension Architecture
@@ -82,7 +81,7 @@ flowchart LR
     Caller --> Settings["MigrationSettings (.env / Env Vars)"]
     Caller --> InventoryClient["InventoryClient (e.g. gh_migration_inventory_manager.Inventory)"]
     Caller --> TokenProvider["TokenProvider (e.g. GitHubAppTokenProvider)"]
-    Caller --> Runner["WaveRunner"]
+    Caller --> Runner["MigrationTool / UnitRunner"]
 
     Loader -->|"list[MigrationUnit]"| Runner
     Settings -->|"WaveContext"| Runner
@@ -154,7 +153,7 @@ All extension contracts live in [gh_migration_tool.contracts](src/gh_migration_t
 | `InventoryClient` | Structural protocol for Stage 6 inventory updates (e.g., `Inventory`). |
 | `TokenProvider` | Structural protocol for GitHub auth tokens (e.g., `GitHubAppTokenProvider`). |
 
-#### Example: Extending Stages and Wiring `WaveRunner`
+#### Example: Extending Stages and Wiring `MigrationTool`
 
 ```python
 import sys
@@ -167,13 +166,13 @@ from gh_migration_tool import (
     GitHubAppTokenProvider,
     JenkinsJobPreCheck,
     MigrationSettings,
+    MigrationTool,
     MigrationUnit,
     PreCheck,
     ReportFormatter,
     SourceDriftPostCheck,
     UnitStatus,
     WaveContext,
-    WaveRunner,
 )
 
 
@@ -206,7 +205,7 @@ def main() -> int:
         api_url=settings.github_api_url,
     )
 
-    runner = WaveRunner(
+    runner = MigrationTool(
         settings=settings,
         inventory_client=inventory_client,
         token_provider=token_provider,
@@ -312,7 +311,7 @@ cp .env.example .env
 | `JENKINS_URL` | Conditional | `""` | `JenkinsJobPreCheck`, `JenkinsTriggerPostCheck` | Base URL of Jenkins controller. |
 | `JENKINS_USERNAME` | Conditional | `None` | `JenkinsJobPreCheck`, `JenkinsTriggerPostCheck` | Jenkins username for Basic Auth. |
 | `JENKINS_TOKEN` | Conditional | `""` | `JenkinsJobPreCheck`, `JenkinsTriggerPostCheck` | Jenkins API token or Bearer token. |
-| `MAX_WORKERS` | No | `4` | `WaveRunner`, `GitHubSetup` | Max concurrent threads for per-unit stages. |
+| `MAX_WORKERS` | No | `4` | `MigrationTool` | Max concurrent threads for parallel per-unit execution. |
 | `CI_POLL_INTERVAL_SECONDS` | No | `5.0` | `JenkinsTriggerPostCheck`, `GitHubActionsTriggerPostCheck` | Interval between CI status polls. |
 | `CI_POLL_TIMEOUT_SECONDS` | No | `300.0` | `JenkinsTriggerPostCheck`, `GitHubActionsTriggerPostCheck` | Max wait time for CI completion. |
 | `LOG_LEVEL` | No | `"INFO"` | CLI (`gh-migration-tool`) | Standard Python log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
@@ -391,7 +390,7 @@ gh-migration-tool run wave-manifest.yaml --origin-lock bitbucket-cloud
 gh-migration-tool unlock wave-manifest.yaml --origin-lock bitbucket-cloud
 ```
 
-> **Note on Origin Lock (Step 5.5) & Rollback:** When enabled via `--origin-lock bitbucket-cloud` (or `WaveRunner(settings=settings, inventory_client=inventory_client, token_provider=token_provider, origin_lock=BitbucketCloudOriginLock())`), Step 5.5 runs **after `PostCheck`** and **before `Inventory Update`**. `BitbucketCloudOriginLock.lock()` adds a global `"push"` branch restriction (`pattern: "*"`) while preserving all original user and group permissions (`ORIGIN_TOKEN` requires `repository:admin` scope), and `BitbucketCloudOriginLock.unlock()` deletes that restriction to restore write access. Individual units can opt out in the Wave Manifest with `lock_origin: false`. If locking fails, the unit is marked `ORIGIN_LOCK_FAILED` and `Inventory Update` is skipped. If `Inventory Update` fails for a unit newly locked in the run, `WaveRunner` automatically invokes `unlock()` to revert the origin repository. You can also unlock a wave manually at any time using `gh-migration-tool unlock <manifest> --origin-lock bitbucket-cloud`.
+> **Note on Origin Lock (Step 5.5) & Rollback:** When enabled via `--origin-lock bitbucket-cloud` (or `MigrationTool(settings=settings, inventory_client=inventory_client, token_provider=token_provider, origin_lock=BitbucketCloudOriginLock())`), Step 5.5 runs **after `PostCheck`** and **before `Inventory Update`**. `BitbucketCloudOriginLock.lock()` adds a global `"push"` branch restriction (`pattern: "*"`) while preserving all original user and group permissions (`ORIGIN_TOKEN` requires `repository:admin` scope), and `BitbucketCloudOriginLock.unlock()` deletes that restriction to restore write access. Individual units can opt out in the Wave Manifest with `lock_origin: false`. If locking fails, the unit is marked `ORIGIN_LOCK_FAILED` and `Inventory Update` is skipped. If `Inventory Update` fails for a unit newly locked in the run, `UnitRunner` automatically invokes `unlock()` to revert the origin repository. You can also unlock a wave manually at any time using `gh-migration-tool unlock <manifest> --origin-lock bitbucket-cloud`.
 
 **Exit codes:**
 - `0`: All Migration Units reached `UnitStatus.SUCCEEDED`.

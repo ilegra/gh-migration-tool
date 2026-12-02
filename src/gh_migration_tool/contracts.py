@@ -163,18 +163,13 @@ class WaveContext:
     """Shared runtime context passed to extensible stage implementations."""
 
     def __init__(
-        self,
-        settings: MigrationSettings,
-        github_token_provider: TokenProvider | None = None,
-        state_reader: Callable[[str, str], Any] | None = None,
+        self, settings: MigrationSettings, github_token_provider: TokenProvider | None = None, state_reader: Callable[[str, str], Any] | None = None
     ) -> None:
         self.settings = settings
         self.github_token_provider = github_token_provider
         self._state_reader = state_reader
 
-    def get_pipeline_state(
-        self, unit_name: str, migrator_name: str, default: Any = None
-    ) -> Any:
+    def get_pipeline_state(self, unit_name: str, migrator_name: str, default: Any = None) -> Any:
         """Read-only lookup for WaveRunner-cached state for a unit and migrator."""
         if not unit_name or not migrator_name:
             raise ValueError("unit_name and migrator_name must be non-empty strings.")
@@ -208,9 +203,7 @@ class PreCheck(ABC):
 class GitHubSetup(ABC):
     """Extensible interface for Step 3 (GitHub Setup)."""
 
-    def setup_wave(
-        self, candidates: list[MigrationUnit], context: WaveContext
-    ) -> dict[str, SetupResult]:
+    def setup_wave(self, candidates: list[MigrationUnit], context: WaveContext) -> dict[str, SetupResult]:
         """Prepare GitHub for all Candidates, defaulting to parallel per-unit setup.
 
         Subclasses performing bulk IaC provisioning may override this method
@@ -222,11 +215,7 @@ class GitHubSetup(ABC):
             try:
                 return self.setup_unit(unit, context)
             except Exception as exc:
-                return SetupResult(
-                    unit_name=unit.name,
-                    passed=False,
-                    message=str(exc),
-                )
+                return SetupResult(unit_name=unit.name, passed=False, message=str(exc))
 
         return run_parallel_by_unit(candidates, _run_unit, context.settings.max_workers)
 
@@ -239,9 +228,7 @@ class Migrator(ABC):
     """Extensible interface for Step 4 (Migration)."""
 
     @abstractmethod
-    def migrate(
-        self, unit: MigrationUnit, context: WaveContext
-    ) -> MigrationStageResult:
+    def migrate(self, unit: MigrationUnit, context: WaveContext) -> MigrationStageResult:
         """Synchronize the Migration Unit from Origin to GitHub."""
 
 
@@ -254,19 +241,10 @@ class PipelineMigrator(ABC):
         """Human-readable identifier for this PipelineMigrator."""
 
     @abstractmethod
-    def execute(
-        self,
-        unit: MigrationUnit,
-        migration_result: MigrationStageResult,
-        context: WaveContext,
-    ) -> PipelineMigrationResult:
+    def execute(self, unit: MigrationUnit, migration_result: MigrationStageResult, context: WaveContext) -> PipelineMigrationResult:
         """Execute a mutating post-migration step for a single Migration Unit."""
 
-    def rollback(
-        self,
-        unit: MigrationUnit,
-        context: WaveContext,
-    ) -> PipelineMigrationResult:
+    def rollback(self, unit: MigrationUnit, context: WaveContext) -> PipelineMigrationResult:
         """Revert mutations made by execute() for a single Migration Unit.
 
         Defaults to a no-op for backwards compatibility. Subclasses that mutate
@@ -274,12 +252,7 @@ class PipelineMigrator(ABC):
         pre-mutation data returned via ``PipelineMigrationResult.rollback_data``
         using ``context.get_pipeline_state(unit.name, self.name)``.
         """
-        return PipelineMigrationResult(
-            migrator_name=self.name,
-            passed=True,
-            already_in_target_state=True,
-            message="No rollback implemented.",
-        )
+        return PipelineMigrationResult(migrator_name=self.name, passed=True, already_in_target_state=True, message="No rollback implemented.")
 
 
 class PostCheck(ABC):
@@ -291,12 +264,7 @@ class PostCheck(ABC):
         """Human-readable identifier for this Post-check."""
 
     @abstractmethod
-    def execute(
-        self,
-        unit: MigrationUnit,
-        migration_result: MigrationStageResult,
-        context: WaveContext,
-    ) -> CheckResult:
+    def execute(self, unit: MigrationUnit, migration_result: MigrationStageResult, context: WaveContext) -> CheckResult:
         """Execute the Post-check for a single migrated Migration Unit."""
 
 
@@ -321,12 +289,7 @@ class OriginLock(ABC):
 class InventoryClient(Protocol):
     """Structural contract for Stage 6 inventory persistence clients."""
 
-    def update_progress(
-        self,
-        repository_name: str,
-        status: str,
-        project: str | None = None,
-    ) -> Any:
+    def update_progress(self, repository_name: str, status: str, project: str | None = None) -> Any:
         """Update the migration status for a repository in the inventory."""
 
 

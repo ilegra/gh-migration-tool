@@ -11,21 +11,14 @@ from pathlib import Path
 import jwt
 import requests
 
-from gh_migration_tool.engine._http import (
-    DEFAULT_HTTP_TIMEOUT_SECONDS,
-    build_http_session,
-)
+from gh_migration_tool.engine._http import DEFAULT_HTTP_TIMEOUT_SECONDS, build_http_session
 
 logger = logging.getLogger(__name__)
 
 
 def github_headers(token: str) -> dict[str, str]:
     """Build standard GitHub REST API request headers."""
-    return {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-    }
+    return {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
 
 
 class GitHubAppTokenProvider:
@@ -65,24 +58,15 @@ class GitHubAppTokenProvider:
             try:
                 content = path.read_text(encoding="utf-8").strip()
             except (FileNotFoundError, IsADirectoryError) as exc:
-                raise FileNotFoundError(
-                    f"GitHub App private key file not found: '{path}'."
-                ) from exc
+                raise FileNotFoundError(f"GitHub App private key file not found: '{path}'.") from exc
             if not content:
                 raise ValueError(f"GitHub App private key file is empty: '{path}'.")
             return content
-        raise ValueError(
-            "GitHub App private key must be provided via "
-            "private_key or private_key_path."
-        )
+        raise ValueError("GitHub App private key must be provided via private_key or private_key_path.")
 
     def _create_jwt(self) -> str:
         now = int(time.time())
-        payload = {
-            "iat": now - 60,
-            "exp": now + 540,
-            "iss": self.app_id,
-        }
+        payload = {"iat": now - 60, "exp": now + 540, "iss": self.app_id}
         return jwt.encode(payload, self._private_key, algorithm="RS256")
 
     def get_token(self) -> str:
@@ -93,27 +77,15 @@ class GitHubAppTokenProvider:
                 return self._cached_token
 
             app_jwt = self._create_jwt()
-            url = (
-                f"{self.api_url}/app/installations/{self.installation_id}/access_tokens"
-            )
+            url = f"{self.api_url}/app/installations/{self.installation_id}/access_tokens"
             headers = github_headers(app_jwt)
-            logger.debug(
-                "Requesting GitHub App installation token for installation %s",
-                self.installation_id,
-            )
+            logger.debug("Requesting GitHub App installation token for installation %s", self.installation_id)
             try:
-                response = self._session.post(
-                    url, headers=headers, timeout=self._timeout
-                )
+                response = self._session.post(url, headers=headers, timeout=self._timeout)
             except requests.RequestException as exc:
-                raise RuntimeError(
-                    f"Failed to obtain GitHub App installation token: {exc}"
-                ) from exc
+                raise RuntimeError(f"Failed to obtain GitHub App installation token: {exc}") from exc
             if response.status_code not in (200, 201):
-                raise RuntimeError(
-                    f"Failed to obtain GitHub App installation token: "
-                    f"HTTP {response.status_code} - {response.text[:300]}"
-                )
+                raise RuntimeError(f"Failed to obtain GitHub App installation token: HTTP {response.status_code} - {response.text[:300]}")
 
             data = response.json()
             token = str(data.get("token", "")).strip()

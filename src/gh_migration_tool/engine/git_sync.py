@@ -18,15 +18,7 @@ from src.git.client import Git
 from src.providers.factory import get_origin_provider
 from src.providers.github import GitHubProvider
 
-from gh_migration_tool.contracts import (
-    CheckResult,
-    MigrationStageResult,
-    MigrationUnit,
-    Migrator,
-    OriginSnapshot,
-    PostCheck,
-    WaveContext,
-)
+from gh_migration_tool.contracts import CheckResult, MigrationStageResult, MigrationUnit, Migrator, OriginSnapshot, PostCheck, WaveContext
 
 logger = logging.getLogger(__name__)
 
@@ -34,9 +26,7 @@ logger = logging.getLogger(__name__)
 _BITBUCKET_PROVIDERS = frozenset({"bitbucket", "bitbucket_cloud", "bitbucket-cloud"})
 
 
-def _default_origin_username(
-    parsed_url: urllib.parse.ParseResult, origin_provider: str | None = None
-) -> str:
+def _default_origin_username(parsed_url: urllib.parse.ParseResult, origin_provider: str | None = None) -> str:
     explicit = (origin_provider or "").strip().lower()
     if explicit:
         return "x-token-auth" if explicit in _BITBUCKET_PROVIDERS else "x-access-token"
@@ -47,12 +37,7 @@ def _default_origin_username(
     return "x-access-token"
 
 
-def build_authenticated_origin_url(
-    origin_url: str,
-    token: str,
-    username: str | None = None,
-    origin_provider: str | None = None,
-) -> str:
+def build_authenticated_origin_url(origin_url: str, token: str, username: str | None = None, origin_provider: str | None = None) -> str:
     """Inject authentication credentials into an HTTPS origin URL."""
     if not token:
         return origin_url
@@ -65,16 +50,7 @@ def build_authenticated_origin_url(
     netloc = f"{user}:{secret}@{parsed.hostname}"
     if parsed.port:
         netloc = f"{netloc}:{parsed.port}"
-    return urllib.parse.urlunparse(
-        (
-            parsed.scheme,
-            netloc,
-            parsed.path,
-            parsed.params,
-            parsed.query,
-            parsed.fragment,
-        )
-    )
+    return urllib.parse.urlunparse((parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment))
 
 
 @functools.lru_cache(maxsize=1)
@@ -82,23 +58,12 @@ def _resolve_git_bin() -> str:
     return shutil.which("git") or "/usr/bin/git"
 
 
-def capture_origin_branch_heads(
-    origin_url: str,
-    token: str,
-    username: str | None = None,
-    origin_provider: str | None = None,
-) -> dict[str, str]:
+def capture_origin_branch_heads(origin_url: str, token: str, username: str | None = None, origin_provider: str | None = None) -> dict[str, str]:
     """Run git ls-remote --heads against Origin and return {branch: sha}."""
     git_bin = _resolve_git_bin()
-    auth_url = build_authenticated_origin_url(
-        origin_url, token, username, origin_provider
-    )
+    auth_url = build_authenticated_origin_url(origin_url, token, username, origin_provider)
     proc = subprocess.run(  # nosec B603
-        [git_bin, "ls-remote", "--heads", auth_url],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
+        [git_bin, "ls-remote", "--heads", auth_url], capture_output=True, text=True, check=False, timeout=60
     )
     if proc.returncode != 0:
         stderr = proc.stderr.replace(token, "***") if token else proc.stderr
@@ -117,42 +82,22 @@ def capture_origin_branch_heads(
 class GitSyncMigrator(Migrator):
     """Migrates a repository using gh-repo-sync while capturing an Origin Snapshot."""
 
-    def migrate(
-        self, unit: MigrationUnit, context: WaveContext
-    ) -> MigrationStageResult:
+    def migrate(self, unit: MigrationUnit, context: WaveContext) -> MigrationStageResult:
         """Capture Origin Snapshot and execute gh-repo-sync SyncManager."""
         if context.github_token_provider is None:
-            return MigrationStageResult(
-                unit_name=unit.name,
-                passed=False,
-                errors=["GitHubAppTokenProvider is not configured."],
-            )
+            return MigrationStageResult(unit_name=unit.name, passed=False, errors=["GitHubAppTokenProvider is not configured."])
 
         try:
             branch_heads = capture_origin_branch_heads(
-                unit.origin_url,
-                context.settings.origin_token,
-                context.settings.origin_username,
-                unit.origin_provider,
+                unit.origin_url, context.settings.origin_token, context.settings.origin_username, unit.origin_provider
             )
-            snapshot = OriginSnapshot(
-                captured_at=datetime.now(timezone.utc),
-                branch_heads=branch_heads,
-            )
+            snapshot = OriginSnapshot(captured_at=datetime.now(timezone.utc), branch_heads=branch_heads)
         except Exception as exc:
-            logger.error(
-                "Failed to capture origin snapshot for '%s': %s", unit.name, exc
-            )
-            return MigrationStageResult(
-                unit_name=unit.name,
-                passed=False,
-                errors=[f"Origin snapshot failed: {exc}"],
-            )
+            logger.error("Failed to capture origin snapshot for '%s': %s", unit.name, exc)
+            return MigrationStageResult(unit_name=unit.name, passed=False, errors=[f"Origin snapshot failed: {exc}"])
 
         dest_token = context.github_token_provider.get_token()
-        branch_mapping_raw = ",".join(
-            f"{src}:{dst}" for src, dst in unit.branch_mapping.items()
-        )
+        branch_mapping_raw = ",".join(f"{src}:{dst}" for src, dst in unit.branch_mapping.items())
         sync_config = SyncConfig(
             ORIGIN_URL=unit.origin_url,
             ORIGIN_TOKEN=context.settings.origin_token,
@@ -170,36 +115,19 @@ class GitSyncMigrator(Migrator):
         Path(repo_dir).mkdir(parents=True, exist_ok=True)
 
         try:
-            mask_patterns = [
-                p for p in (context.settings.origin_token, dest_token) if p
-            ]
+            mask_patterns = [p for p in (context.settings.origin_token, dest_token) if p]
             git_client = Git(repo_dir, mask_patterns=mask_patterns)
-            origin_provider = get_origin_provider(
-                config=sync_config,
-                git_client=git_client,
-                remote_name="origin_remote",
-            )
+            origin_provider = get_origin_provider(config=sync_config, git_client=git_client, remote_name="origin_remote")
             destination_provider = GitHubProvider(
-                repo_url=sync_config.destination_url,
-                token=sync_config.destination_token,
-                git=git_client,
-                remote_name="destination_remote",
+                repo_url=sync_config.destination_url, token=sync_config.destination_token, git=git_client, remote_name="destination_remote"
             )
             manager = SyncManager(
-                config=sync_config,
-                origin_provider=origin_provider,
-                destination_provider=destination_provider,
-                git_client=git_client,
+                config=sync_config, origin_provider=origin_provider, destination_provider=destination_provider, git_client=git_client
             )
             sync_result = manager.execute()
         except Exception as exc:
             logger.error("Migration sync failed for '%s': %s", unit.name, exc)
-            return MigrationStageResult(
-                unit_name=unit.name,
-                passed=False,
-                origin_snapshot=snapshot,
-                errors=[str(exc)],
-            )
+            return MigrationStageResult(unit_name=unit.name, passed=False, origin_snapshot=snapshot, errors=[str(exc)])
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
@@ -224,10 +152,7 @@ class GitSyncMigrator(Migrator):
 class SourceDriftPostCheck(PostCheck):
     """Detects Source Drift by comparing live Origin heads against OriginSnapshot."""
 
-    def __init__(
-        self,
-        ls_remote_fn: Callable[..., dict[str, str]] | None = None,
-    ) -> None:
+    def __init__(self, ls_remote_fn: Callable[..., dict[str, str]] | None = None) -> None:
         self._ls_remote = ls_remote_fn or capture_origin_branch_heads
 
     @property
@@ -235,34 +160,16 @@ class SourceDriftPostCheck(PostCheck):
         """Human-readable identifier for this Post-check."""
         return "source_drift_post_check"
 
-    def execute(
-        self,
-        unit: MigrationUnit,
-        migration_result: MigrationStageResult,
-        context: WaveContext,
-    ) -> CheckResult:
+    def execute(self, unit: MigrationUnit, migration_result: MigrationStageResult, context: WaveContext) -> CheckResult:
         """Verify no migrated branch advanced and no new branch appeared on Origin."""
         snapshot = migration_result.origin_snapshot
         if snapshot is None:
-            return CheckResult(
-                check_name=self.name,
-                passed=False,
-                message="OriginSnapshot is missing; cannot verify source drift.",
-            )
+            return CheckResult(check_name=self.name, passed=False, message="OriginSnapshot is missing; cannot verify source drift.")
 
         try:
-            live_heads = self._ls_remote(
-                unit.origin_url,
-                context.settings.origin_token,
-                context.settings.origin_username,
-                unit.origin_provider,
-            )
+            live_heads = self._ls_remote(unit.origin_url, context.settings.origin_token, context.settings.origin_username, unit.origin_provider)
         except Exception as exc:
-            return CheckResult(
-                check_name=self.name,
-                passed=False,
-                message=f"Failed to query live origin refs: {exc}",
-            )
+            return CheckResult(check_name=self.name, passed=False, message=f"Failed to query live origin refs: {exc}")
 
         advanced_branches: list[str] = []
         for branch, snap_sha in snapshot.branch_heads.items():
@@ -276,18 +183,8 @@ class SourceDriftPostCheck(PostCheck):
             return CheckResult(
                 check_name=self.name,
                 passed=False,
-                message=(
-                    f"Source drift detected: advanced_branches={advanced_branches}, "
-                    f"new_branches={new_branches}."
-                ),
-                details={
-                    "advanced_branches": advanced_branches,
-                    "new_branches": new_branches,
-                },
+                message=(f"Source drift detected: advanced_branches={advanced_branches}, new_branches={new_branches}."),
+                details={"advanced_branches": advanced_branches, "new_branches": new_branches},
             )
 
-        return CheckResult(
-            check_name=self.name,
-            passed=True,
-            message="No source drift detected on Origin.",
-        )
+        return CheckResult(check_name=self.name, passed=True, message="No source drift detected on Origin.")

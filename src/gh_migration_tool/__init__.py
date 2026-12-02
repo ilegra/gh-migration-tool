@@ -23,23 +23,9 @@ from gh_migration_tool.contracts import (
     WaveLoader,
     WaveReport,
 )
-from gh_migration_tool.destinations.github import (
-    GitHubActionsTriggerPostCheck,
-    GitHubApiSetup,
-    GitHubAppTokenProvider,
-    VerifyRepoExistsGitHubSetup,
-)
-from gh_migration_tool.engine import (
-    FileWaveLoader,
-    GitSyncMigrator,
-    ReportFormatter,
-    SourceDriftPostCheck,
-)
-from gh_migration_tool.origins import (
-    BitbucketCloudOriginLock,
-    JenkinsJobPreCheck,
-    JenkinsTriggerPostCheck,
-)
+from gh_migration_tool.destinations.github import GitHubActionsTriggerPostCheck, GitHubApiSetup, GitHubAppTokenProvider, VerifyRepoExistsGitHubSetup
+from gh_migration_tool.engine import FileWaveLoader, GitSyncMigrator, ReportFormatter, SourceDriftPostCheck
+from gh_migration_tool.origins import BitbucketCloudOriginLock, JenkinsJobPreCheck, JenkinsTriggerPostCheck
 from gh_migration_tool.runner import WaveRunner, run_pipeline_rollback_operation
 from gh_migration_tool.settings import MigrationSettings
 

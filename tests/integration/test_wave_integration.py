@@ -45,9 +45,7 @@ class _PassSetup(GitHubSetup):
 
 
 class _PassMigrator(Migrator):
-    def migrate(
-        self, unit: MigrationUnit, context: WaveContext
-    ) -> MigrationStageResult:
+    def migrate(self, unit: MigrationUnit, context: WaveContext) -> MigrationStageResult:
         return MigrationStageResult(
             unit_name=unit.name,
             passed=True,
@@ -62,18 +60,11 @@ class _PassPost(PostCheck):
     def name(self) -> str:
         return "pass_post"
 
-    def execute(
-        self,
-        unit: MigrationUnit,
-        migration_result: MigrationStageResult,
-        context: WaveContext,
-    ) -> CheckResult:
+    def execute(self, unit: MigrationUnit, migration_result: MigrationStageResult, context: WaveContext) -> CheckResult:
         return CheckResult(self.name, True, "ok")
 
 
-def test_given_yaml_manifest_when_running_end_to_end_wave_then_produces_succeeded_report(
-    tmp_path: Path,
-) -> None:
+def test_given_yaml_manifest_when_running_end_to_end_wave_then_produces_succeeded_report(tmp_path: Path) -> None:
     manifest = tmp_path / "wave.yaml"
     manifest.write_text(
         """
@@ -104,16 +95,9 @@ units:
     inv_client.update_progress.assert_called_once()
 
 
-def test_given_yaml_manifest_and_pipeline_migrator_when_running_wave_then_commits_change_to_destination_repo(
-    tmp_path: Path,
-) -> None:
+def test_given_yaml_manifest_and_pipeline_migrator_when_running_wave_then_commits_change_to_destination_repo(tmp_path: Path) -> None:
     dest_repo = tmp_path / "dest.git"
-    subprocess.run(
-        ["git", "init", "--bare", "--initial-branch=main", str(dest_repo)],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    subprocess.run(["git", "init", "--bare", "--initial-branch=main", str(dest_repo)], check=True, capture_output=True, text=True)
 
     manifest = tmp_path / "wave.yaml"
     manifest.write_text(
@@ -128,52 +112,24 @@ units:
     )
 
     def _commit_and_push_file(
-        repo_url: str,
-        work_dir: Path,
-        rel_path: str,
-        content: str,
-        commit_message: str,
-        push_refspec: str,
-        branch: str | None = None,
+        repo_url: str, work_dir: Path, rel_path: str, content: str, commit_message: str, push_refspec: str, branch: str | None = None
     ) -> None:
         clone_cmd = ["git", "clone"]
         if branch is not None:
             clone_cmd.extend(["--branch", branch])
         clone_cmd.extend([repo_url, str(work_dir)])
         subprocess.run(clone_cmd, check=True, capture_output=True, text=True)
-        subprocess.run(
-            ["git", "config", "user.email", "ci@example.com"],
-            cwd=work_dir,
-            check=True,
-        )
-        subprocess.run(
-            ["git", "config", "user.name", "Migration Bot"],
-            cwd=work_dir,
-            check=True,
-        )
+        subprocess.run(["git", "config", "user.email", "ci@example.com"], cwd=work_dir, check=True)
+        subprocess.run(["git", "config", "user.name", "Migration Bot"], cwd=work_dir, check=True)
         target = work_dir / rel_path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
         subprocess.run(["git", "add", rel_path], cwd=work_dir, check=True)
-        subprocess.run(
-            ["git", "commit", "-m", commit_message],
-            cwd=work_dir,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        subprocess.run(
-            ["git", "push", "origin", push_refspec],
-            cwd=work_dir,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+        subprocess.run(["git", "commit", "-m", commit_message], cwd=work_dir, check=True, capture_output=True, text=True)
+        subprocess.run(["git", "push", "origin", push_refspec], cwd=work_dir, check=True, capture_output=True, text=True)
 
     class _GitMirrorMigrator(Migrator):
-        def migrate(
-            self, unit: MigrationUnit, context: WaveContext
-        ) -> MigrationStageResult:
+        def migrate(self, unit: MigrationUnit, context: WaveContext) -> MigrationStageResult:
             _commit_and_push_file(
                 repo_url=unit.destination_url,
                 work_dir=tmp_path / "mirror-work",
@@ -185,9 +141,7 @@ units:
             return MigrationStageResult(
                 unit_name=unit.name,
                 passed=True,
-                origin_snapshot=OriginSnapshot(
-                    datetime.now(timezone.utc), {"main": "abc"}
-                ),
+                origin_snapshot=OriginSnapshot(datetime.now(timezone.utc), {"main": "abc"}),
                 evaluated_branches=["main"],
                 updated_branches=["main"],
             )
@@ -197,12 +151,7 @@ units:
         def name(self) -> str:
             return "workflow_commit_migrator"
 
-        def execute(
-            self,
-            unit: MigrationUnit,
-            migration_result: MigrationStageResult,
-            context: WaveContext,
-        ) -> PipelineMigrationResult:
+        def execute(self, unit: MigrationUnit, migration_result: MigrationStageResult, context: WaveContext) -> PipelineMigrationResult:
             _commit_and_push_file(
                 repo_url=unit.destination_url,
                 work_dir=tmp_path / "pipeline-work",
@@ -212,34 +161,16 @@ units:
                 push_refspec="main",
                 branch="main",
             )
-            return PipelineMigrationResult(
-                migrator_name=self.name,
-                passed=True,
-                message="Committed .github/workflows/ci.yml",
-            )
+            return PipelineMigrationResult(migrator_name=self.name, passed=True, message="Committed .github/workflows/ci.yml")
 
     class _VerifyWorkflowPostCheck(PostCheck):
         @property
         def name(self) -> str:
             return "verify_workflow_post"
 
-        def execute(
-            self,
-            unit: MigrationUnit,
-            migration_result: MigrationStageResult,
-            context: WaveContext,
-        ) -> CheckResult:
+        def execute(self, unit: MigrationUnit, migration_result: MigrationStageResult, context: WaveContext) -> CheckResult:
             out = subprocess.run(
-                [
-                    "git",
-                    "--git-dir",
-                    str(dest_repo),
-                    "show",
-                    "main:.github/workflows/ci.yml",
-                ],
-                check=False,
-                capture_output=True,
-                text=True,
+                ["git", "--git-dir", str(dest_repo), "show", "main:.github/workflows/ci.yml"], check=False, capture_output=True, text=True
             )
             passed = out.returncode == 0 and "name: CI" in out.stdout
             return CheckResult(self.name, passed, "ok" if passed else out.stderr)
@@ -262,10 +193,7 @@ units:
     assert report.records[0].pipeline_migrations[0].passed is True
 
     committed = subprocess.run(
-        ["git", "--git-dir", str(dest_repo), "show", "main:.github/workflows/ci.yml"],
-        check=True,
-        capture_output=True,
-        text=True,
+        ["git", "--git-dir", str(dest_repo), "show", "main:.github/workflows/ci.yml"], check=True, capture_output=True, text=True
     )
     assert "name: CI" in committed.stdout
     inv_client.update_progress.assert_called_once()
@@ -297,9 +225,7 @@ units:
 
     inv_client = MagicMock()
 
-    def _update_progress(
-        *, repository_name: str, status: str, project: str | None = None
-    ) -> None:
+    def _update_progress(*, repository_name: str, status: str, project: str | None = None) -> None:
         if repository_name == "repo-inv-fail-rollback":
             raise RuntimeError("sheet write error")
 
@@ -309,10 +235,7 @@ units:
     with responses.RequestsMock() as rsps:
         # repo-lock-ok: lock succeeds
         rsps.add(
-            responses.GET,
-            "https://api.bitbucket.org/2.0/repositories/acme-ws/repo-lock-ok/branch-restrictions",
-            json={"values": []},
-            status=200,
+            responses.GET, "https://api.bitbucket.org/2.0/repositories/acme-ws/repo-lock-ok/branch-restrictions", json={"values": []}, status=200
         )
         rsps.add(
             responses.POST,
@@ -343,24 +266,10 @@ units:
         rsps.add(
             responses.GET,
             "https://api.bitbucket.org/2.0/repositories/acme-ws/repo-inv-fail-rollback/branch-restrictions",
-            json={
-                "values": [
-                    {
-                        "id": 77,
-                        "kind": "push",
-                        "pattern": "*",
-                        "users": [],
-                        "groups": [],
-                    }
-                ]
-            },
+            json={"values": [{"id": 77, "kind": "push", "pattern": "*", "users": [], "groups": []}]},
             status=200,
         )
-        rsps.add(
-            responses.DELETE,
-            "https://api.bitbucket.org/2.0/repositories/acme-ws/repo-inv-fail-rollback/branch-restrictions/77",
-            status=204,
-        )
+        rsps.add(responses.DELETE, "https://api.bitbucket.org/2.0/repositories/acme-ws/repo-inv-fail-rollback/branch-restrictions/77", status=204)
 
         runner = WaveRunner(
             settings=settings,
@@ -382,30 +291,18 @@ units:
     assert by_name["repo-opt-out"].origin_lock_result is None
     assert by_name["repo-lock-fail"].status == UnitStatus.ORIGIN_LOCK_FAILED
     assert by_name["repo-lock-fail"].inventory_result is None
-    assert (
-        by_name["repo-inv-fail-rollback"].status == UnitStatus.INVENTORY_UPDATE_FAILED
-    )
+    assert by_name["repo-inv-fail-rollback"].status == UnitStatus.INVENTORY_UPDATE_FAILED
     assert by_name["repo-inv-fail-rollback"].origin_lock_result is not None
     assert by_name["repo-inv-fail-rollback"].origin_lock_result.passed is True
     assert by_name["repo-inv-fail-rollback"].origin_unlock_result is not None
     assert by_name["repo-inv-fail-rollback"].origin_unlock_result.passed is True
-    assert (
-        by_name["repo-inv-fail-rollback"].origin_unlock_result.details[
-            "push_restrictions_removed"
-        ]
-        == 1
-    )
+    assert by_name["repo-inv-fail-rollback"].origin_unlock_result.details["push_restrictions_removed"] == 1
 
-    updated_repos = {
-        call.kwargs["repository_name"]
-        for call in inv_client.update_progress.call_args_list
-    }
+    updated_repos = {call.kwargs["repository_name"] for call in inv_client.update_progress.call_args_list}
     assert updated_repos == {"repo-lock-ok", "repo-opt-out", "repo-inv-fail-rollback"}
 
 
-def test_given_no_origin_lock_when_running_wave_then_completes_without_locking(
-    tmp_path: Path,
-) -> None:
+def test_given_no_origin_lock_when_running_wave_then_completes_without_locking(tmp_path: Path) -> None:
     manifest = tmp_path / "wave_no_lock.yaml"
     manifest.write_text(
         """
@@ -419,12 +316,7 @@ units:
 
     inv_client = MagicMock()
     runner = WaveRunner(
-        settings=MigrationSettings(),
-        pre_checks=[],
-        github_setup=_PassSetup(),
-        migrator=_PassMigrator(),
-        post_checks=[],
-        inventory_client=inv_client,
+        settings=MigrationSettings(), pre_checks=[], github_setup=_PassSetup(), migrator=_PassMigrator(), post_checks=[], inventory_client=inv_client
     )
     report = runner.run(manifest)
 
@@ -448,63 +340,32 @@ units:
         encoding="utf-8",
     )
 
-    jenkins_configs: dict[str, str] = {
-        "service-api": "<project><scm>BitbucketSCMSource</scm></project>"
-    }
+    jenkins_configs: dict[str, str] = {"service-api": "<project><scm>BitbucketSCMSource</scm></project>"}
 
     class _JenkinsScmMigrator(PipelineMigrator):
         @property
         def name(self) -> str:
             return "jenkins_scm_update"
 
-        def execute(
-            self,
-            unit: MigrationUnit,
-            migration_result: MigrationStageResult,
-            context: WaveContext,
-        ) -> PipelineMigrationResult:
+        def execute(self, unit: MigrationUnit, migration_result: MigrationStageResult, context: WaveContext) -> PipelineMigrationResult:
             previous_xml = jenkins_configs[unit.name]
             jenkins_configs[unit.name] = "<project><scm>GitHubSCMSource</scm></project>"
-            return PipelineMigrationResult(
-                migrator_name=self.name,
-                passed=True,
-                message="Updated Jenkins SCM to GitHub",
-                rollback_data=previous_xml,
-            )
+            return PipelineMigrationResult(migrator_name=self.name, passed=True, message="Updated Jenkins SCM to GitHub", rollback_data=previous_xml)
 
-        def rollback(
-            self, unit: MigrationUnit, context: WaveContext
-        ) -> PipelineMigrationResult:
+        def rollback(self, unit: MigrationUnit, context: WaveContext) -> PipelineMigrationResult:
             previous_xml = context.get_pipeline_state(unit.name, self.name)
             if not isinstance(previous_xml, str):
-                return PipelineMigrationResult(
-                    migrator_name=self.name,
-                    passed=False,
-                    message="Missing cached Jenkins config.xml",
-                )
+                return PipelineMigrationResult(migrator_name=self.name, passed=False, message="Missing cached Jenkins config.xml")
             jenkins_configs[unit.name] = previous_xml
-            return PipelineMigrationResult(
-                migrator_name=self.name,
-                passed=True,
-                message="Restored Jenkins config.xml",
-            )
+            return PipelineMigrationResult(migrator_name=self.name, passed=True, message="Restored Jenkins config.xml")
 
     class _FailingFollowUpMigrator(PipelineMigrator):
         @property
         def name(self) -> str:
             return "webhook_migrator"
 
-        def execute(
-            self,
-            unit: MigrationUnit,
-            migration_result: MigrationStageResult,
-            context: WaveContext,
-        ) -> PipelineMigrationResult:
-            return PipelineMigrationResult(
-                migrator_name=self.name,
-                passed=False,
-                message="Webhook registration failed",
-            )
+        def execute(self, unit: MigrationUnit, migration_result: MigrationStageResult, context: WaveContext) -> PipelineMigrationResult:
+            return PipelineMigrationResult(migrator_name=self.name, passed=False, message="Webhook registration failed")
 
     inv_client = MagicMock()
     runner = WaveRunner(
@@ -520,10 +381,7 @@ units:
     report = runner.run(manifest)
 
     assert report.status_counts[UnitStatus.PIPELINE_MIGRATION_FAILED] == 1
-    assert (
-        jenkins_configs["service-api"]
-        == "<project><scm>BitbucketSCMSource</scm></project>"
-    )
+    assert jenkins_configs["service-api"] == "<project><scm>BitbucketSCMSource</scm></project>"
     assert len(report.records[0].pipeline_rollbacks) == 1
     assert report.records[0].pipeline_rollbacks[0].passed is True
     inv_client.update_progress.assert_not_called()

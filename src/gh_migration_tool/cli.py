@@ -11,13 +11,7 @@ from typing import cast
 
 from gh_migration_inventory_manager import Inventory
 
-from gh_migration_tool.contracts import (
-    InventoryClient,
-    OriginLock,
-    TokenProvider,
-    UnitStatus,
-    WaveContext,
-)
+from gh_migration_tool.contracts import InventoryClient, OriginLock, TokenProvider, UnitStatus, WaveContext
 from gh_migration_tool.destinations.github import GitHubAppTokenProvider
 from gh_migration_tool.engine.loader import FileWaveLoader
 from gh_migration_tool.engine.report import ReportFormatter
@@ -31,22 +25,13 @@ logger = logging.getLogger(__name__)
 def _configure_logging() -> None:
     level_name = os.getenv("LOG_LEVEL", "INFO").upper()
     level = getattr(logging, level_name, logging.INFO)
-    logging.basicConfig(
-        level=level,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    )
+    logging.basicConfig(level=level, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 
 
 def _build_inventory_client(settings: MigrationSettings) -> InventoryClient:
     if not settings.google_spreadsheet_id.strip():
         raise ValueError("GOOGLE_SPREADSHEET_ID is not configured.")
-    return cast(
-        InventoryClient,
-        Inventory(
-            spreadsheet_id=settings.google_spreadsheet_id,
-            credentials_path=settings.google_credentials_path,
-        ),
-    )
+    return cast(InventoryClient, Inventory(spreadsheet_id=settings.google_spreadsheet_id, credentials_path=settings.google_credentials_path))
 
 
 def _build_token_provider(settings: MigrationSettings) -> TokenProvider | None:
@@ -72,26 +57,13 @@ def _build_origin_lock(provider: str) -> OriginLock | None:
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for executing or unlocking a Migration Wave from a manifest."""
-    parser = argparse.ArgumentParser(
-        prog="gh-migration-tool",
-        description="Execute a 7-stage SCM-to-GitHub Migration Wave.",
-    )
+    parser = argparse.ArgumentParser(prog="gh-migration-tool", description="Execute a 7-stage SCM-to-GitHub Migration Wave.")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     run_parser = subparsers.add_parser("run", help="Run a Migration Wave manifest")
     run_parser.add_argument("manifest", type=Path, help="Path to YAML/JSON manifest")
-    run_parser.add_argument(
-        "--format",
-        choices=["console", "markdown", "json"],
-        default="console",
-        help="Report output format (default: console)",
-    )
-    run_parser.add_argument(
-        "--report-out",
-        type=Path,
-        default=None,
-        help="Optional path to write the rendered report",
-    )
+    run_parser.add_argument("--format", choices=["console", "markdown", "json"], default="console", help="Report output format (default: console)")
+    run_parser.add_argument("--report-out", type=Path, default=None, help="Optional path to write the rendered report")
     run_parser.add_argument(
         "--origin-lock",
         choices=["none", "bitbucket-cloud"],
@@ -99,17 +71,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional origin repository lock for verified units (default: none)",
     )
 
-    unlock_parser = subparsers.add_parser(
-        "unlock",
-        help="Unlock origin repositories for units in a Wave Manifest",
-    )
+    unlock_parser = subparsers.add_parser("unlock", help="Unlock origin repositories for units in a Wave Manifest")
     unlock_parser.add_argument("manifest", type=Path, help="Path to YAML/JSON manifest")
-    unlock_parser.add_argument(
-        "--origin-lock",
-        choices=["bitbucket-cloud"],
-        required=True,
-        help="Origin repository lock provider to unlock",
-    )
+    unlock_parser.add_argument("--origin-lock", choices=["bitbucket-cloud"], required=True, help="Origin repository lock provider to unlock")
 
     args = parser.parse_args(argv)
     _configure_logging()
@@ -123,12 +87,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         token_provider = _build_token_provider(settings)
         origin_lock = _build_origin_lock(args.origin_lock)
-        runner = WaveRunner(
-            settings=settings,
-            inventory_client=inventory_client,
-            token_provider=token_provider,
-            origin_lock=origin_lock,
-        )
+        runner = WaveRunner(settings=settings, inventory_client=inventory_client, token_provider=token_provider, origin_lock=origin_lock)
         report = runner.run(args.manifest)
 
         if args.format == "markdown":
@@ -157,13 +116,7 @@ def main(argv: list[str] | None = None) -> int:
 
         context = WaveContext(settings=settings)
         target_units = [u for u in units if u.lock_origin]
-        results = run_origin_lock_operation(
-            origin_lock,
-            target_units,
-            context,
-            operation="unlock",
-            max_workers=settings.max_workers,
-        )
+        results = run_origin_lock_operation(origin_lock, target_units, context, operation="unlock", max_workers=settings.max_workers)
         has_failures = False
         for unit in target_units:
             res = results[unit.name]

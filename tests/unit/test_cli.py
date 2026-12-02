@@ -49,7 +49,10 @@ def test_given_all_succeeded_wave_when_running_cli_with_json_out_then_writes_rep
     mock_runner.run.return_value = _report(UnitStatus.SUCCEEDED)
     mock_inventory = MagicMock()
 
-    with patch("gh_migration_tool.cli.Inventory", return_value=mock_inventory), patch("gh_migration_tool.cli.WaveRunner", return_value=mock_runner):
+    with (
+        patch("gh_migration_tool.cli.Inventory", return_value=mock_inventory),
+        patch("gh_migration_tool.cli.MigrationTool", return_value=mock_runner),
+    ):
         exit_code = main(["run", str(manifest), "--format", "json", "--report-out", str(out_file)])
 
     assert exit_code == 0
@@ -65,7 +68,7 @@ def test_given_failed_unit_in_wave_when_running_cli_then_returns_1(tmp_path: Pat
     mock_runner = MagicMock()
     mock_runner.run.return_value = _report(UnitStatus.MIGRATION_FAILED)
 
-    with patch("gh_migration_tool.cli.Inventory", return_value=MagicMock()), patch("gh_migration_tool.cli.WaveRunner", return_value=mock_runner):
+    with patch("gh_migration_tool.cli.Inventory", return_value=MagicMock()), patch("gh_migration_tool.cli.MigrationTool", return_value=mock_runner):
         exit_code = main(["run", str(manifest), "--format", "markdown"])
 
     assert exit_code == 1
@@ -79,7 +82,7 @@ def test_given_origin_lock_flag_when_running_cli_then_wires_bitbucket_origin_loc
 
     with (
         patch("gh_migration_tool.cli.Inventory", return_value=MagicMock()),
-        patch("gh_migration_tool.cli.WaveRunner", return_value=mock_runner) as runner_cls,
+        patch("gh_migration_tool.cli.MigrationTool", return_value=mock_runner) as runner_cls,
     ):
         exit_code = main(["run", str(manifest), "--origin-lock", "bitbucket-cloud"])
 
@@ -153,7 +156,7 @@ units:
     assert mock_lock.unlock.call_count == 2
 
 
-def test_given_configured_spreadsheet_id_when_running_cli_then_injects_inventory_client_into_wave_runner(
+def test_given_configured_spreadsheet_id_when_running_cli_then_injects_inventory_client_into_migration_tool(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     manifest = _write_manifest(tmp_path)
@@ -165,7 +168,7 @@ def test_given_configured_spreadsheet_id_when_running_cli_then_injects_inventory
 
     with (
         patch("gh_migration_tool.cli.Inventory", return_value=mock_inventory) as inventory_cls,
-        patch("gh_migration_tool.cli.WaveRunner", return_value=mock_runner) as runner_cls,
+        patch("gh_migration_tool.cli.MigrationTool", return_value=mock_runner) as runner_cls,
     ):
         exit_code = main(["run", str(manifest)])
 
@@ -178,7 +181,7 @@ def test_given_missing_spreadsheet_id_when_running_cli_then_returns_1_without_ru
     manifest = _write_manifest(tmp_path)
     monkeypatch.setenv("GOOGLE_SPREADSHEET_ID", "")
 
-    with patch("gh_migration_tool.cli.Inventory") as inventory_cls, patch("gh_migration_tool.cli.WaveRunner") as runner_cls:
+    with patch("gh_migration_tool.cli.Inventory") as inventory_cls, patch("gh_migration_tool.cli.MigrationTool") as runner_cls:
         exit_code = main(["run", str(manifest)])
 
     assert exit_code == 1
@@ -186,7 +189,7 @@ def test_given_missing_spreadsheet_id_when_running_cli_then_returns_1_without_ru
     runner_cls.assert_not_called()
 
 
-def test_given_configured_github_app_when_running_cli_then_injects_token_provider_into_wave_runner(
+def test_given_configured_github_app_when_running_cli_then_injects_token_provider_into_migration_tool(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     manifest = _write_manifest(tmp_path)
@@ -202,7 +205,7 @@ def test_given_configured_github_app_when_running_cli_then_injects_token_provide
     with (
         patch("gh_migration_tool.cli.Inventory", return_value=MagicMock()),
         patch("gh_migration_tool.cli.GitHubAppTokenProvider", return_value=mock_token_provider) as provider_cls,
-        patch("gh_migration_tool.cli.WaveRunner", return_value=mock_runner) as runner_cls,
+        patch("gh_migration_tool.cli.MigrationTool", return_value=mock_runner) as runner_cls,
     ):
         exit_code = main(["run", str(manifest)])
 
@@ -225,7 +228,7 @@ def test_given_unconfigured_github_app_when_running_cli_then_passes_none_token_p
     with (
         patch("gh_migration_tool.cli.Inventory", return_value=MagicMock()),
         patch("gh_migration_tool.cli.GitHubAppTokenProvider") as provider_cls,
-        patch("gh_migration_tool.cli.WaveRunner", return_value=mock_runner) as runner_cls,
+        patch("gh_migration_tool.cli.MigrationTool", return_value=mock_runner) as runner_cls,
     ):
         exit_code = main(["run", str(manifest)])
 
@@ -249,7 +252,7 @@ def test_given_github_app_ids_without_private_key_when_running_cli_then_passes_n
     with (
         patch("gh_migration_tool.cli.Inventory", return_value=MagicMock()),
         patch("gh_migration_tool.cli.GitHubAppTokenProvider") as provider_cls,
-        patch("gh_migration_tool.cli.WaveRunner", return_value=mock_runner) as runner_cls,
+        patch("gh_migration_tool.cli.MigrationTool", return_value=mock_runner) as runner_cls,
     ):
         exit_code = main(["run", str(manifest)])
 

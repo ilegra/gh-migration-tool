@@ -1,0 +1,453 @@
+"""Unit tests for UnitRunner per-unit migration orchestration and rollbacks."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, cast
+from unittest.mock import MagicMock
+
+import pytest
+
+from gh_migration_tool.contracts import (
+    CheckResult,
+    GitHubSetup,
+    MigrationStageResult,
+    MigrationUnit,
+    Migrator,
+    OriginLock,
+    OriginLockResult,
+    OriginSnapshot,
+    PipelineMigrationResult,
+    PipelineMigrator,
+    PostCheck,
+    PreCheck,
+    SetupResult,
+    UnitStatus,
+    WaveContext,
+)
+from gh_migration_tool.runner import UnitRunner
+from gh_migration_tool.settings import MigrationSettings
+
+
+def _unit(name: str = "repo-a", *, lock_origin: bool = True) -> MigrationUnit:
+    return MigrationUnit(
+        name=name,
+        origin_url=f"https://dev.azure.com/org/p/_git/{name}",
+        destination_url=f"https://github.com/org/{name}.git",
+        lock_origin=lock_origin,
+    )
+
+
+def _context(state_reader: Any = None) -> WaveContext:
+    return WaveContext(settings=MigrationSettings(), state_reader=state_reader)
+
+
+class _StubPreCheck(PreCheck):
+    def __init__(self, passed: bool = True, message: str = "") -> None:
+        self._passed = passed
+        self._message = message
+
+    @property
+    def name(self) -> str:
+        return "stub_pre"
+
+    def execute(self, unit: MigrationUnit, context: WaveContext) -> CheckResult:
+        return CheckResult(self.name, self._passed, self._message)
+
+
+class _ExplodingPreCheck(PreCheck):
+    @property
+    def name(self) -> str:
+        return "exploding_pre"
+
+    def execute(self, unit: MigrationUnit, context: WaveContext) -> CheckResult:
+        raise RuntimeError("pre-check crashed")
+
+
+class _StubSetup(GitHubSetup):
+    def __init__(self, passed: bool = True, message: str = "") -> None:
+        self._passed = passed
+        self._message = message
+
+    def setup_unit(self, unit: MigrationUnit, context: WaveContext) -> SetupResult:
+        return SetupResult(unit.name, self._passed, self._message)
+
+
+class _ExplodingSetup(GitHubSetup):
+    def setup_unit(self, unit: MigrationUnit, context: WaveContext) -> SetupResult:
+        raise RuntimeError("setup crashed")
+
+
+class _StubMigrator(Migrator):
+    def __init__(self, passed: bool = True, errors: list[str] | None = None) -> None:
+        self._passed = passed
+        self._errors = errors or ([] if passed else ["sync error"])
+
+    def migrate(self, unit: MigrationUnit, context: WaveContext) -> MigrationStageResult:
+        return MigrationStageResult(
+            unit_name=unit.name,
+            passed=self._passed,
+            origin_snapshot=OriginSnapshot(datetime.now(timezone.utc), {"main": "s1"}),
+            errors=list(self._errors),
+        )
+
+
+class _ExplodingMigrator(Migrator):
+    def migrate(self, unit: MigrationUnit, context: WaveContext) -> MigrationStageResult:
+        raise RuntimeError("migrator crashed")
+
+
+class _StubPostCheck(PostCheck):
+    def __init__(self, passed: bool = True, message: str = "") -> None:
+        self._passed = passed
+        self._message = message
+
+    @property
+    def name(self) -> str:
+        return "stub_post"
+
+    def execute(self, unit: MigrationUnit, migration_result: MigrationStageResult, context: WaveContext) -> CheckResult:
+        return CheckResult(self.name, self._passed, self._message)
+
+
+class _RecordingPipelineMigrator(PipelineMigrator):
+    def __init__(
+        self,
+        hook_name: str,
+        events: list[str],
+        *,
+        passed: bool = True,
+        already_in_target_state: bool = False,
+        rollback_data: Any = None,
+        rollback_passed: bool = True,
+        raise_on_execute: bool = False,
+        raise_on_rollback: bool = False,
+    ) -> None:
+        self._name = hook_name
+        self._events = events
+        self._passed = passed
+        self._already_in_target_state = already_in_target_state
+        self._rollback_data = rollback_data
+        self._rollback_passed = rollback_passed
+        self._raise_on_execute = raise_on_execute
+        self._raise_on_rollback = raise_on_rollback
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    def execute(self, unit: MigrationUnit, migration_result: MigrationStageResult, context: WaveContext) -> PipelineMigrationResult:
+        self._events.append(f"exec:{self._name}")
+        if self._raise_on_execute:
+            raise RuntimeError(f"{self._name} exploded")
+        return PipelineMigrationResult(
+            migrator_name=self._name,
+            passed=self._passed,
+            already_in_target_state=self._already_in_target_state,
+            message="" if self._passed else f"{self._name} failed",
+            rollback_data=self._rollback_data,
+        )
+
+    def rollback(self, unit: MigrationUnit, context: WaveContext) -> PipelineMigrationResult:
+        cached = context.get_pipeline_state(unit.name, self._name)
+        self._events.append(f"rollback:{self._name}:{cached}")
+        if self._raise_on_rollback:
+            raise RuntimeError(f"{self._name} rollback exploded")
+        return PipelineMigrationResult(
+            migrator_name=self._name, passed=self._rollback_passed, message="" if self._rollback_passed else f"{self._name} rollback failed"
+        )
+
+
+def _make_runner(
+    *,
+    inventory_client: Any = None,
+    pre_checks: Any = None,
+    github_setup: GitHubSetup | None = None,
+    migrator: Migrator | None = None,
+    post_checks: Any = None,
+    pipeline_migrators: Any = None,
+    origin_lock: OriginLock | None = None,
+) -> UnitRunner:
+    return UnitRunner(
+        settings=MigrationSettings(),
+        inventory_client=inventory_client if inventory_client is not None else MagicMock(),
+        pre_checks=pre_checks if pre_checks is not None else [_StubPreCheck()],
+        github_setup=github_setup or _StubSetup(),
+        migrator=migrator or _StubMigrator(),
+        post_checks=post_checks if post_checks is not None else [_StubPostCheck()],
+        pipeline_migrators=pipeline_migrators,
+        origin_lock=origin_lock,
+    )
+
+
+class TestUnitRunner:
+    def test_given_none_inventory_client_when_initializing_unit_runner_then_raises_value_error(self) -> None:
+        with pytest.raises(ValueError, match="inventory_client"):
+            UnitRunner(settings=MigrationSettings(), inventory_client=cast(Any, None))
+
+    def test_given_tuple_check_sequences_when_initializing_unit_runner_then_stores_lists_and_runs_checks(self) -> None:
+        runner = _make_runner(pre_checks=(_StubPreCheck(),), post_checks=(_StubPostCheck(),))
+
+        assert isinstance(runner.pre_checks, list)
+        assert isinstance(runner.post_checks, list)
+
+        record = runner.run(_unit(), _context())
+        assert record.status == UnitStatus.SUCCEEDED
+
+    def test_given_mutable_subtype_check_lists_when_mutated_after_init_then_unit_runner_keeps_defensive_copies(self) -> None:
+        pre_checks: list[PreCheck] = [_StubPreCheck()]
+        post_checks: list[PostCheck] = [_StubPostCheck()]
+        pipeline_migrators: list[PipelineMigrator] = []
+
+        runner = _make_runner(pre_checks=pre_checks, post_checks=post_checks, pipeline_migrators=pipeline_migrators)
+        pre_checks.clear()
+        post_checks.clear()
+        pipeline_migrators.append(_RecordingPipelineMigrator("pm", []))
+
+        assert len(runner.pre_checks) == 1
+        assert len(runner.post_checks) == 1
+        assert len(runner.pipeline_migrators) == 0
+
+    def test_given_all_stages_passing_when_running_unit_then_returns_succeeded_record(self) -> None:
+        inventory = MagicMock()
+        runner = _make_runner(inventory_client=inventory)
+
+        record = runner.run(_unit("repo-ok"), _context())
+
+        assert record.status == UnitStatus.SUCCEEDED
+        assert record.unit.name == "repo-ok"
+        assert len(record.pre_checks) == 1
+        assert record.setup_result is not None and record.setup_result.passed is True
+        assert record.migration_result is not None and record.migration_result.passed is True
+        assert len(record.post_checks) == 1
+        assert record.inventory_result is not None and record.inventory_result.passed is True
+        assert record.error_summary == ""
+        inventory.update_progress.assert_called_once()
+
+    def test_given_failing_pre_check_when_running_unit_then_stops_at_pre_check_failed(self) -> None:
+        inventory = MagicMock()
+        runner = _make_runner(inventory_client=inventory, pre_checks=[_StubPreCheck(passed=False, message="no job")])
+
+        record = runner.run(_unit(), _context())
+
+        assert record.status == UnitStatus.PRE_CHECK_FAILED
+        assert record.error_summary == "no job"
+        assert record.setup_result is None
+        inventory.update_progress.assert_not_called()
+
+    def test_given_exception_raising_pre_check_when_running_unit_then_isolates_as_pre_check_failed(self) -> None:
+        runner = _make_runner(pre_checks=[_ExplodingPreCheck()])
+
+        record = runner.run(_unit(), _context())
+
+        assert record.status == UnitStatus.PRE_CHECK_FAILED
+        assert "pre-check crashed" in record.error_summary
+
+    def test_given_failing_github_setup_when_running_unit_then_stops_at_github_setup_failed(self) -> None:
+        runner = _make_runner(github_setup=_StubSetup(passed=False, message="repo exists"))
+
+        record = runner.run(_unit(), _context())
+
+        assert record.status == UnitStatus.GITHUB_SETUP_FAILED
+        assert record.error_summary == "repo exists"
+        assert record.migration_result is None
+
+    def test_given_exception_raising_github_setup_when_running_unit_then_isolates_as_github_setup_failed(self) -> None:
+        runner = _make_runner(github_setup=_ExplodingSetup())
+
+        record = runner.run(_unit(), _context())
+
+        assert record.status == UnitStatus.GITHUB_SETUP_FAILED
+        assert "setup crashed" in record.error_summary
+
+    def test_given_failing_migrator_when_running_unit_then_stops_at_migration_failed(self) -> None:
+        runner = _make_runner(migrator=_StubMigrator(passed=False, errors=["push rejected"]))
+
+        record = runner.run(_unit(), _context())
+
+        assert record.status == UnitStatus.MIGRATION_FAILED
+        assert record.error_summary == "push rejected"
+        assert record.post_checks == []
+
+    def test_given_exception_raising_migrator_when_running_unit_then_isolates_as_migration_failed(self) -> None:
+        runner = _make_runner(migrator=_ExplodingMigrator())
+
+        record = runner.run(_unit(), _context())
+
+        assert record.status == UnitStatus.MIGRATION_FAILED
+        assert "migrator crashed" in record.error_summary
+
+    def test_given_pipeline_migrators_when_running_unit_then_executes_sequentially_before_post_checks(self) -> None:
+        events: list[str] = []
+        pm1 = _RecordingPipelineMigrator("pm1", events)
+        pm2 = _RecordingPipelineMigrator("pm2", events)
+        runner = _make_runner(pipeline_migrators=[pm1, pm2])
+
+        record = runner.run(_unit(), _context())
+
+        assert record.status == UnitStatus.SUCCEEDED
+        assert events == ["exec:pm1", "exec:pm2"]
+        assert [r.migrator_name for r in record.pipeline_migrations] == ["pm1", "pm2"]
+
+    def test_given_failing_pipeline_migrator_when_running_unit_then_short_circuits_and_skips_post_checks(self) -> None:
+        events: list[str] = []
+        pm1 = _RecordingPipelineMigrator("pm1", events, passed=False)
+        pm2 = _RecordingPipelineMigrator("pm2", events)
+        runner = _make_runner(pipeline_migrators=[pm1, pm2])
+
+        record = runner.run(_unit(), _context())
+
+        assert record.status == UnitStatus.PIPELINE_MIGRATION_FAILED
+        assert events == ["exec:pm1"]
+        assert record.post_checks == []
+
+    def test_given_exception_raising_pipeline_migrator_when_running_unit_then_isolates_as_pipeline_migration_failed(self) -> None:
+        events: list[str] = []
+        pm1 = _RecordingPipelineMigrator("pm1", events, raise_on_execute=True)
+        runner = _make_runner(pipeline_migrators=[pm1])
+
+        record = runner.run(_unit(), _context())
+
+        assert record.status == UnitStatus.PIPELINE_MIGRATION_FAILED
+        assert "pm1 exploded" in record.error_summary
+
+    def test_given_subsequent_pipeline_migrator_failure_when_running_unit_then_rolls_back_earlier_migrators_in_reverse_order_with_cached_state(
+        self,
+    ) -> None:
+        events: list[str] = []
+        state: dict[tuple[str, str], Any] = {}
+
+        def _write(u: str, m: str, v: Any) -> None:
+            state[(u, m)] = v
+
+        def _read(u: str, m: str) -> Any:
+            return state.get((u, m))
+
+        pm1 = _RecordingPipelineMigrator("pm1", events, rollback_data="snap-1")
+        pm2 = _RecordingPipelineMigrator("pm2", events, rollback_data="snap-2")
+        pm3 = _RecordingPipelineMigrator("pm3", events, passed=False)
+        runner = _make_runner(pipeline_migrators=[pm1, pm2, pm3])
+
+        record = runner.run(_unit("repo-rb"), _context(state_reader=_read), write_state=_write)
+
+        assert record.status == UnitStatus.PIPELINE_MIGRATION_FAILED
+        assert events == ["exec:pm1", "exec:pm2", "exec:pm3", "rollback:pm2:snap-2", "rollback:pm1:snap-1"]
+        assert [r.migrator_name for r in record.pipeline_rollbacks] == ["pm2", "pm1"]
+        assert all(r.rollback_data is None for r in record.pipeline_migrations)
+
+    def test_given_already_in_target_state_pipeline_migrator_when_subsequent_migrator_fails_then_skips_rollback_for_noop(self) -> None:
+        events: list[str] = []
+        pm1 = _RecordingPipelineMigrator("pm1", events, already_in_target_state=True)
+        pm2 = _RecordingPipelineMigrator("pm2", events, passed=False)
+        runner = _make_runner(pipeline_migrators=[pm1, pm2])
+
+        record = runner.run(_unit(), _context())
+
+        assert record.status == UnitStatus.PIPELINE_MIGRATION_FAILED
+        assert events == ["exec:pm1", "exec:pm2"]
+        assert record.pipeline_rollbacks == []
+
+    def test_given_failing_and_exploding_rollbacks_when_pipeline_fails_then_records_all_rollbacks_and_appends_error_summary(self) -> None:
+        events: list[str] = []
+        pm1 = _RecordingPipelineMigrator("pm1", events, rollback_passed=False)
+        pm2 = _RecordingPipelineMigrator("pm2", events, raise_on_rollback=True)
+        pm3 = _RecordingPipelineMigrator("pm3", events, passed=False)
+        runner = _make_runner(pipeline_migrators=[pm1, pm2, pm3])
+
+        record = runner.run(_unit(), _context())
+
+        assert record.status == UnitStatus.PIPELINE_MIGRATION_FAILED
+        assert [r.migrator_name for r in record.pipeline_rollbacks] == ["pm2", "pm1"]
+        assert "Pipeline rollback failed (pm2)" in record.error_summary
+        assert "Pipeline rollback failed (pm1)" in record.error_summary
+
+    def test_given_failing_post_check_when_running_unit_then_stops_at_post_check_failed(self) -> None:
+        inventory = MagicMock()
+        runner = _make_runner(inventory_client=inventory, post_checks=[_StubPostCheck(passed=False, message="drift")])
+
+        record = runner.run(_unit(), _context())
+
+        assert record.status == UnitStatus.POST_CHECK_FAILED
+        assert record.error_summary == "drift"
+        inventory.update_progress.assert_not_called()
+
+    def test_given_origin_lock_when_running_unit_then_locks_before_inventory_update(self) -> None:
+        call_order: list[str] = []
+        origin_lock = MagicMock(spec=OriginLock)
+        origin_lock.name = "bb-lock"
+
+        def _lock(u: MigrationUnit, ctx: WaveContext) -> OriginLockResult:
+            call_order.append("lock")
+            return OriginLockResult(unit_name=u.name, passed=True, lock_name="bb-lock")
+
+        origin_lock.lock.side_effect = _lock
+        inventory = MagicMock()
+        inventory.update_progress.side_effect = lambda **_: call_order.append("inventory")
+        runner = _make_runner(inventory_client=inventory, origin_lock=origin_lock)
+
+        record = runner.run(_unit(), _context())
+
+        assert record.status == UnitStatus.SUCCEEDED
+        assert call_order == ["lock", "inventory"]
+        assert record.origin_lock_result is not None and record.origin_lock_result.passed is True
+
+    def test_given_lock_origin_false_when_running_unit_then_skips_origin_lock_and_updates_inventory(self) -> None:
+        origin_lock = MagicMock(spec=OriginLock)
+        origin_lock.name = "bb-lock"
+        inventory = MagicMock()
+        runner = _make_runner(inventory_client=inventory, origin_lock=origin_lock)
+
+        record = runner.run(_unit(lock_origin=False), _context())
+
+        assert record.status == UnitStatus.SUCCEEDED
+        origin_lock.lock.assert_not_called()
+        inventory.update_progress.assert_called_once()
+
+    def test_given_failing_origin_lock_when_running_unit_then_stops_at_origin_lock_failed_and_skips_inventory(self) -> None:
+        origin_lock = MagicMock(spec=OriginLock)
+        origin_lock.name = "bb-lock"
+        origin_lock.lock.return_value = OriginLockResult(unit_name="repo-a", passed=False, lock_name="bb-lock", message="403")
+        inventory = MagicMock()
+        runner = _make_runner(inventory_client=inventory, origin_lock=origin_lock)
+
+        record = runner.run(_unit(), _context())
+
+        assert record.status == UnitStatus.ORIGIN_LOCK_FAILED
+        assert record.error_summary == "403"
+        inventory.update_progress.assert_not_called()
+
+    def test_given_inventory_update_failure_after_lock_when_running_unit_then_rolls_back_only_if_newly_locked(self) -> None:
+        origin_lock = MagicMock(spec=OriginLock)
+        origin_lock.name = "bb-lock"
+        origin_lock.lock.side_effect = [
+            OriginLockResult(unit_name="repo-new", passed=True, lock_name="bb-lock", already_in_target_state=False),
+            OriginLockResult(unit_name="repo-existing", passed=True, lock_name="bb-lock", already_in_target_state=True),
+        ]
+        origin_lock.unlock.return_value = OriginLockResult(unit_name="repo-new", passed=True, lock_name="bb-lock")
+        inventory = MagicMock()
+        inventory.update_progress.side_effect = RuntimeError("sheets down")
+        runner = _make_runner(inventory_client=inventory, origin_lock=origin_lock)
+
+        rec_new = runner.run(_unit("repo-new"), _context())
+        rec_existing = runner.run(_unit("repo-existing"), _context())
+
+        assert rec_new.status == UnitStatus.INVENTORY_UPDATE_FAILED
+        assert rec_new.origin_unlock_result is not None and rec_new.origin_unlock_result.passed is True
+        assert rec_existing.status == UnitStatus.INVENTORY_UPDATE_FAILED
+        assert rec_existing.origin_unlock_result is None
+        origin_lock.unlock.assert_called_once()
+
+    def test_given_failing_rollback_unlock_when_inventory_fails_then_records_rollback_error(self) -> None:
+        origin_lock = MagicMock(spec=OriginLock)
+        origin_lock.name = "bb-lock"
+        origin_lock.lock.return_value = OriginLockResult(unit_name="repo-a", passed=True, lock_name="bb-lock")
+        origin_lock.unlock.side_effect = RuntimeError("unlock timeout")
+        inventory = MagicMock()
+        inventory.update_progress.side_effect = RuntimeError("sheets down")
+        runner = _make_runner(inventory_client=inventory, origin_lock=origin_lock)
+
+        record = runner.run(_unit(), _context())
+
+        assert record.status == UnitStatus.INVENTORY_UPDATE_FAILED
+        assert record.origin_unlock_result is not None and record.origin_unlock_result.passed is False
+        assert "Rollback failed: unlock timeout" in record.error_summary

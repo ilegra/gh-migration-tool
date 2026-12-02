@@ -115,8 +115,6 @@ def main(argv: list[str] | None = None) -> int:
     _configure_logging()
 
     if args.command == "run":
-        loader = FileWaveLoader()
-        units = loader.load(args.manifest)
         settings = MigrationSettings()
         try:
             inventory_client = _build_inventory_client(settings)
@@ -131,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
             token_provider=token_provider,
             origin_lock=origin_lock,
         )
-        report = runner.run(units)
+        report = runner.run(args.manifest)
 
         if args.format == "markdown":
             rendered = ReportFormatter.to_markdown(report)

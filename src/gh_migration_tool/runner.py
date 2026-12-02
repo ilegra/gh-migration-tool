@@ -7,6 +7,7 @@ import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Literal
 
 from gh_migration_tool.contracts import (
@@ -26,12 +27,14 @@ from gh_migration_tool.contracts import (
     UnitExecutionRecord,
     UnitStatus,
     WaveContext,
+    WaveLoader,
     WaveReport,
 )
 from gh_migration_tool.destinations.github import GitHubApiSetup
 from gh_migration_tool.engine._concurrency import run_parallel_by_unit
 from gh_migration_tool.engine.git_sync import GitSyncMigrator, SourceDriftPostCheck
 from gh_migration_tool.engine.inventory import update_inventory
+from gh_migration_tool.engine.loader import FileWaveLoader
 from gh_migration_tool.engine.prepare import prepare_candidates
 from gh_migration_tool.engine.report import build_wave_report
 from gh_migration_tool.origins.jenkins import JenkinsJobPreCheck
@@ -127,6 +130,7 @@ class WaveRunner:
         token_provider: TokenProvider | None = None,
         pipeline_migrators: Sequence[PipelineMigrator] | None = None,
         origin_lock: OriginLock | None = None,
+        wave_loader: WaveLoader | None = None,
     ) -> None:
         if inventory_client is None:
             raise ValueError(
@@ -145,11 +149,18 @@ class WaveRunner:
             list(pipeline_migrators) if pipeline_migrators is not None else []
         )
         self.origin_lock: OriginLock | None = origin_lock
+        self.wave_loader: WaveLoader = (
+            wave_loader if wave_loader is not None else FileWaveLoader()
+        )
         self._token_provider: TokenProvider | None = token_provider
         self._inventory_client: InventoryClient = inventory_client
 
-    def run(self, units: list[MigrationUnit]) -> WaveReport:
-        """Execute the 7-stage pipeline for the provided Migration Units."""
+    def run(self, wavePath: Path) -> WaveReport:
+        """Load Migration Units from wavePath and execute the 7-stage pipeline."""
+        if not isinstance(wavePath, Path):
+            raise TypeError("wavePath must be a pathlib.Path instance.")
+
+        units = self.wave_loader.load(wavePath)
         started_at = datetime.now(timezone.utc)
         state_lock = threading.Lock()
         pipeline_state: dict[tuple[str, str], Any] = {}

@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock
 
@@ -26,13 +27,17 @@ from gh_migration_tool.contracts import (
     SetupResult,
     UnitStatus,
     WaveContext,
+    WaveLoader,
 )
+from gh_migration_tool.engine.loader import FileWaveLoader
 from gh_migration_tool.runner import (
     WaveRunner,
     run_origin_lock_operation,
     run_pipeline_rollback_operation,
 )
 from gh_migration_tool.settings import MigrationSettings
+
+_WAVE_PATH = Path("wave.yaml")
 
 
 def _unit(name: str, atomic_group: str | None = None) -> MigrationUnit:
@@ -100,6 +105,16 @@ class _StubPostCheck(PostCheck):
         return CheckResult(self.name, ok, "" if ok else "drift detected")
 
 
+class _StubWaveLoader(WaveLoader):
+    def __init__(self, units: list[MigrationUnit]) -> None:
+        self._units = units
+        self.received_paths: list[Path] = []
+
+    def load(self, source: Path) -> list[MigrationUnit]:
+        self.received_paths.append(source)
+        return list(self._units)
+
+
 class TestRunOriginLockOperation:
     def test_given_empty_units_when_running_origin_lock_operation_then_returns_empty_dict(
         self,
@@ -143,9 +158,10 @@ class TestWaveRunner:
             migrator=_StubMigrator({"mig-fail"}),
             post_checks=[_StubPostCheck({"post-fail"})],
             inventory_client=inv_client,
+            wave_loader=_StubWaveLoader(units),
         )
 
-        report = runner.run(units)
+        report = runner.run(_WAVE_PATH)
         by_name = {r.unit.name: r for r in report.records}
 
         assert report.total_units == 7
@@ -186,9 +202,10 @@ class TestWaveRunner:
             migrator=_StubMigrator(set()),
             post_checks=[_StubPostCheck(set())],
             inventory_client=MagicMock(),
+            wave_loader=_StubWaveLoader([_unit("repo-a")]),
         )
 
-        report = runner.run([_unit("repo-a")])
+        report = runner.run(_WAVE_PATH)
 
         assert report.total_units == 1
         assert report.records[0].status == UnitStatus.PRE_CHECK_FAILED
@@ -204,9 +221,10 @@ class TestWaveRunner:
             migrator=_StubMigrator(set()),
             post_checks=[],
             inventory_client=MagicMock(),
+            wave_loader=_StubWaveLoader([]),
         )
 
-        report = runner.run([])
+        report = runner.run(_WAVE_PATH)
 
         assert report.total_units == 0
         assert report.records == []
@@ -223,9 +241,10 @@ class TestWaveRunner:
             migrator=_StubMigrator(set()),
             post_checks=[_StubPostCheck(set())],
             inventory_client=inv_client,
+            wave_loader=_StubWaveLoader([_unit("repo-a"), _unit("repo-b")]),
         )
 
-        report = runner.run([_unit("repo-a"), _unit("repo-b")])
+        report = runner.run(_WAVE_PATH)
 
         assert runner.pipeline_migrators == []
         assert report.total_units == 2
@@ -283,9 +302,10 @@ class TestWaveRunner:
             post_checks=[_RecordingPostCheck()],
             inventory_client=MagicMock(),
             pipeline_migrators=[_OrderedHook("hook_1"), _OrderedHook("hook_2")],
+            wave_loader=_StubWaveLoader([_unit("repo-a")]),
         )
 
-        report = runner.run([_unit("repo-a")])
+        report = runner.run(_WAVE_PATH)
 
         assert report.status_counts[UnitStatus.SUCCEEDED] == 1
         assert events == ["repo-a:hook_1", "repo-a:hook_2", "repo-a:post_check"]
@@ -357,9 +377,10 @@ class TestWaveRunner:
             post_checks=[_SpyPostCheck()],
             inventory_client=inv_client,
             pipeline_migrators=[_FailingHook(), _SecondHook()],
+            wave_loader=_StubWaveLoader([_unit("ok-repo"), _unit("fail-repo")]),
         )
 
-        report = runner.run([_unit("ok-repo"), _unit("fail-repo")])
+        report = runner.run(_WAVE_PATH)
         by_name = {r.unit.name: r for r in report.records}
 
         assert report.status_counts[UnitStatus.SUCCEEDED] == 1
@@ -397,9 +418,10 @@ class TestWaveRunner:
             post_checks=[_StubPostCheck(set())],
             inventory_client=MagicMock(),
             pipeline_migrators=[_ExplodingHook()],
+            wave_loader=_StubWaveLoader([_unit("repo-a")]),
         )
 
-        report = runner.run([_unit("repo-a")])
+        report = runner.run(_WAVE_PATH)
 
         assert report.total_units == 1
         assert report.records[0].status == UnitStatus.PIPELINE_MIGRATION_FAILED
@@ -441,9 +463,10 @@ class TestWaveRunner:
             post_checks=[],
             inventory_client=MagicMock(),
             pipeline_migrators=[_ParallelHook()],
+            wave_loader=_StubWaveLoader([_unit("repo-a"), _unit("repo-b")]),
         )
 
-        report = runner.run([_unit("repo-a"), _unit("repo-b")])
+        report = runner.run(_WAVE_PATH)
 
         assert report.status_counts[UnitStatus.SUCCEEDED] == 2
         assert len(threads) == 2
@@ -509,9 +532,10 @@ class TestWaveRunner:
             post_checks=[_StubPostCheck({"post-fail"})],
             inventory_client=inv_client,
             origin_lock=_StubOriginLock(),
+            wave_loader=_StubWaveLoader(units),
         )
 
-        report = runner.run(units)
+        report = runner.run(_WAVE_PATH)
         by_name = {r.unit.name: r for r in report.records}
 
         assert set(locked_units) == {"ok-repo", "lock-fail", "lock-boom"}
@@ -588,9 +612,10 @@ class TestWaveRunner:
             post_checks=[],
             inventory_client=inv_client,
             origin_lock=_RollbackOriginLock(),
+            wave_loader=_StubWaveLoader(units),
         )
 
-        report = runner.run(units)
+        report = runner.run(_WAVE_PATH)
         by_name = {r.unit.name: r for r in report.records}
 
         assert unlocked_units == ["inv-fail-repo"]
@@ -643,9 +668,10 @@ class TestWaveRunner:
             post_checks=[],
             inventory_client=inv_client,
             origin_lock=_FailingUnlockOriginLock(),
+            wave_loader=_StubWaveLoader([_unit("unlock-fail"), _unit("unlock-boom")]),
         )
 
-        report = runner.run([_unit("unlock-fail"), _unit("unlock-boom")])
+        report = runner.run(_WAVE_PATH)
         by_name = {r.unit.name: r for r in report.records}
 
         assert by_name["unlock-fail"].status == UnitStatus.INVENTORY_UPDATE_FAILED
@@ -692,9 +718,10 @@ class TestWaveRunner:
             github_setup=_StubSetup(set()),
             migrator=_StubMigrator(set()),
             post_checks=[],
+            wave_loader=_StubWaveLoader([_unit("repo-a")]),
         )
 
-        report = runner.run([_unit("repo-a")])
+        report = runner.run(_WAVE_PATH)
 
         assert report.status_counts[UnitStatus.SUCCEEDED] == 1
         assert observed_providers == [None]
@@ -731,9 +758,10 @@ class TestWaveRunner:
             github_setup=_StubSetup(set()),
             migrator=_StubMigrator(set()),
             post_checks=[],
+            wave_loader=_StubWaveLoader([_unit("repo-a")]),
         )
 
-        report = runner.run([_unit("repo-a")])
+        report = runner.run(_WAVE_PATH)
 
         assert report.status_counts[UnitStatus.SUCCEEDED] == 1
         assert observed_tokens == ["injected-token"]
@@ -751,12 +779,13 @@ class TestWaveRunner:
             github_setup=_StubSetup(set()),
             migrator=_StubMigrator(set()),
             post_checks=(post_check,),
+            wave_loader=_StubWaveLoader([_unit("repo-a")]),
         )
 
         assert runner.pre_checks == [pre_check]
         assert runner.post_checks == [post_check]
 
-        report = runner.run([_unit("repo-a")])
+        report = runner.run(_WAVE_PATH)
 
         assert report.total_units == 1
         assert report.status_counts[UnitStatus.SUCCEEDED] == 1
@@ -778,6 +807,7 @@ class TestWaveRunner:
             github_setup=_StubSetup(set()),
             migrator=_StubMigrator(set()),
             post_checks=caller_post_checks,
+            wave_loader=_StubWaveLoader([_unit("repo-a")]),
         )
 
         caller_pre_checks.clear()
@@ -786,7 +816,7 @@ class TestWaveRunner:
         assert runner.pre_checks == [pre_check]
         assert runner.post_checks == [post_check]
 
-        report = runner.run([_unit("repo-a")])
+        report = runner.run(_WAVE_PATH)
 
         assert report.total_units == 1
         assert report.status_counts[UnitStatus.SUCCEEDED] == 1
@@ -809,9 +839,10 @@ class TestWaveRunner:
             migrator=_ExplodingMigrator(),
             post_checks=[],
             inventory_client=MagicMock(),
+            wave_loader=_StubWaveLoader([_unit("repo-a")]),
         )
 
-        report = runner.run([_unit("repo-a")])
+        report = runner.run(_WAVE_PATH)
 
         assert report.total_units == 1
         assert report.status_counts[UnitStatus.MIGRATION_FAILED] == 1
@@ -836,9 +867,10 @@ class TestWaveRunner:
             migrator=_StubMigrator(set()),
             post_checks=[],
             inventory_client=MagicMock(),
+            wave_loader=_StubWaveLoader([_unit("repo-a")]),
         )
 
-        report = runner.run([_unit("repo-a")])
+        report = runner.run(_WAVE_PATH)
 
         assert report.total_units == 1
         assert report.status_counts[UnitStatus.GITHUB_SETUP_FAILED] == 1
@@ -914,9 +946,10 @@ class TestWaveRunner:
             ],
             post_checks=[],
             inventory_client=MagicMock(),
+            wave_loader=_StubWaveLoader([_unit("repo-a")]),
         )
 
-        report = runner.run([_unit("repo-a")])
+        report = runner.run(_WAVE_PATH)
 
         rec = report.records[0]
         assert rec.status == UnitStatus.PIPELINE_MIGRATION_FAILED
@@ -978,9 +1011,10 @@ class TestWaveRunner:
             pipeline_migrators=[_NoOpStateMigrator(), _FailingMigrator()],
             post_checks=[],
             inventory_client=MagicMock(),
+            wave_loader=_StubWaveLoader([_unit("repo-a")]),
         )
 
-        report = runner.run([_unit("repo-a")])
+        report = runner.run(_WAVE_PATH)
 
         assert report.records[0].status == UnitStatus.PIPELINE_MIGRATION_FAILED
         assert rolled_back == []
@@ -1023,9 +1057,10 @@ class TestWaveRunner:
             pipeline_migrators=[_DefaultRollbackMigrator(), _FailingMigrator()],
             post_checks=[],
             inventory_client=MagicMock(),
+            wave_loader=_StubWaveLoader([_unit("repo-a")]),
         )
 
-        report = runner.run([_unit("repo-a")])
+        report = runner.run(_WAVE_PATH)
 
         rec = report.records[0]
         assert rec.status == UnitStatus.PIPELINE_MIGRATION_FAILED
@@ -1100,9 +1135,10 @@ class TestWaveRunner:
             ],
             post_checks=[],
             inventory_client=MagicMock(),
+            wave_loader=_StubWaveLoader([_unit("repo-a")]),
         )
 
-        report = runner.run([_unit("repo-a")])
+        report = runner.run(_WAVE_PATH)
 
         rec = report.records[0]
         assert rec.status == UnitStatus.PIPELINE_MIGRATION_FAILED
@@ -1110,6 +1146,68 @@ class TestWaveRunner:
         assert all(not r.passed for r in rec.pipeline_rollbacks)
         assert "Pipeline rollback failed (m2): m2 rollback crashed" in rec.error_summary
         assert "Pipeline rollback failed (m1): m1 rollback denied" in rec.error_summary
+
+    def test_given_default_wave_loader_when_initializing_wave_runner_then_uses_file_wave_loader(
+        self,
+    ) -> None:
+        runner = WaveRunner(
+            settings=MigrationSettings(),
+            inventory_client=MagicMock(),
+        )
+
+        assert isinstance(runner.wave_loader, FileWaveLoader)
+
+    def test_given_custom_wave_loader_when_running_wave_then_delegates_loading_to_injected_loader(
+        self,
+    ) -> None:
+        units = [_unit("repo-a")]
+        loader = _StubWaveLoader(units)
+        wave_path = Path("custom-wave.yaml")
+        inv_client = MagicMock()
+        runner = WaveRunner(
+            settings=MigrationSettings(),
+            pre_checks=[],
+            github_setup=_StubSetup(set()),
+            migrator=_StubMigrator(set()),
+            post_checks=[],
+            inventory_client=inv_client,
+            wave_loader=loader,
+        )
+
+        report = runner.run(wave_path)
+
+        assert loader.received_paths == [wave_path]
+        assert report.total_units == 1
+        assert report.status_counts[UnitStatus.SUCCEEDED] == 1
+        inv_client.update_progress.assert_called_once()
+
+    def test_given_failing_wave_loader_when_running_wave_then_propagates_error(
+        self,
+    ) -> None:
+        loader = MagicMock(spec=WaveLoader)
+        loader.load.side_effect = FileNotFoundError("Wave manifest file not found")
+        runner = WaveRunner(
+            settings=MigrationSettings(),
+            inventory_client=MagicMock(),
+            wave_loader=loader,
+        )
+
+        with pytest.raises(FileNotFoundError, match="Wave manifest file not found"):
+            runner.run(Path("missing.yaml"))
+
+    def test_given_non_path_source_when_running_wave_then_raises_type_error(
+        self,
+    ) -> None:
+        loader = MagicMock(spec=WaveLoader)
+        runner = WaveRunner(
+            settings=MigrationSettings(),
+            inventory_client=MagicMock(),
+            wave_loader=loader,
+        )
+
+        with pytest.raises(TypeError, match="pathlib.Path"):
+            runner.run("wave.yaml")  # type: ignore[arg-type]
+        loader.load.assert_not_called()
 
 
 class TestWaveContextState:

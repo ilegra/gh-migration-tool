@@ -191,7 +191,7 @@ class FreezeWindowPreCheck(PreCheck):
 
 
 def main() -> int:
-    units = FileWaveLoader().load(Path(sys.argv[1]))
+    wave_path = Path(sys.argv[1])
     settings = MigrationSettings()
 
     inventory_client = Inventory(
@@ -210,11 +210,12 @@ def main() -> int:
         settings=settings,
         inventory_client=inventory_client,
         token_provider=token_provider,
+        wave_loader=FileWaveLoader(),  # Optional; defaults to FileWaveLoader()
         pre_checks=[JenkinsJobPreCheck(), FreezeWindowPreCheck()],
         post_checks=[SourceDriftPostCheck()],
     )
 
-    report = runner.run(units)
+    report = runner.run(wave_path)
     print(ReportFormatter.to_markdown(report))
     return 1 if any(r.status != UnitStatus.SUCCEEDED for r in report.records) else 0
 

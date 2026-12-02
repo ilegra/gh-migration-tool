@@ -74,8 +74,7 @@ def run_pipeline_rollback_operation(
     context: WaveContext,
     *,
     max_workers: int,
-    executor: ThreadPoolExecutor | None = None,
-) -> dict[str, list[PipelineMigrationResult]]:
+    executor: ThreadPoolExecutor | None = None) -> dict[str, list[PipelineMigrationResult]]:
     """Execute PipelineMigrator rollbacks in reverse order per unit with isolation."""
     if not units or not pipeline_migrators:
         return {}
@@ -149,7 +148,7 @@ class WaveRunner:
         logger.info("Starting Migration Wave with %d units", len(units))
 
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            pre_results = self._run_pre_checks(units, context, executor)
+            pre_results = self._run_unit_checks(units, self.pre_checks, lambda check, unit: check.execute(unit, context), executor)
             candidates, records = prepare_candidates(units, pre_results)
             setup_passed_units = self._run_github_setup(candidates, records, context)
             migrated_units, mig_results = self._run_migrations(setup_passed_units, records, context, max_workers, executor)
@@ -192,12 +191,8 @@ class WaveRunner:
             results[unit_name] = [c for c in unit_checks if c is not None]
         return results
 
-    def _run_pre_checks(self, units: list[MigrationUnit], context: WaveContext, executor: ThreadPoolExecutor) -> dict[str, list[CheckResult]]:
-        return self._run_unit_checks(units, self.pre_checks, lambda check, unit: check.execute(unit, context), executor)
-
     def _run_github_setup(
-        self, candidates: list[MigrationUnit], records: dict[str, UnitExecutionRecord], context: WaveContext
-    ) -> list[MigrationUnit]:
+        self, candidates: list[MigrationUnit], records: dict[str, UnitExecutionRecord], context: WaveContext) -> list[MigrationUnit]:
         setup_results = self.github_setup.setup_wave(candidates, context)
         passed_units: list[MigrationUnit] = []
         for unit in candidates:

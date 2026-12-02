@@ -5,10 +5,9 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from gh_migration_tool.contracts import (
     CheckResult,
@@ -41,59 +40,6 @@ from gh_migration_tool.origins.jenkins import JenkinsJobPreCheck
 from gh_migration_tool.settings import MigrationSettings
 
 logger = logging.getLogger(__name__)
-
-
-def run_origin_lock_operation(
-    origin_lock: OriginLock,
-    units: list[MigrationUnit],
-    context: WaveContext,
-    *,
-    operation: Literal["lock", "unlock"],
-    max_workers: int,
-    executor: ThreadPoolExecutor | None = None,
-) -> dict[str, OriginLockResult]:
-    """Execute an OriginLock lock or unlock operation in parallel with isolation."""
-    if not units:
-        return {}
-
-    invoke = origin_lock.lock if operation == "lock" else origin_lock.unlock
-
-    def _run_unit(unit: MigrationUnit) -> OriginLockResult:
-        try:
-            return invoke(unit, context)
-        except Exception as exc:
-            logger.error("OriginLock '%s' %s failed for unit '%s': %s", origin_lock.name, operation, unit.name, exc)
-            return OriginLockResult(unit_name=unit.name, passed=False, lock_name=origin_lock.name, message=str(exc))
-
-    return run_parallel_by_unit(units, _run_unit, max_workers, executor=executor)
-
-
-def run_pipeline_rollback_operation(
-    pipeline_migrators: Sequence[PipelineMigrator],
-    units: list[MigrationUnit],
-    context: WaveContext,
-    *,
-    max_workers: int,
-    executor: ThreadPoolExecutor | None = None,
-) -> dict[str, list[PipelineMigrationResult]]:
-    """Execute PipelineMigrator rollbacks in reverse order per unit with isolation."""
-    if not units or not pipeline_migrators:
-        return {}
-
-    reversed_migrators = list(reversed(pipeline_migrators))
-
-    def _run_unit(unit: MigrationUnit) -> list[PipelineMigrationResult]:
-        results: list[PipelineMigrationResult] = []
-        for migrator in reversed_migrators:
-            try:
-                res = migrator.rollback(unit, context)
-            except Exception as exc:
-                logger.error("PipelineMigrator '%s' rollback failed for unit '%s': %s", migrator.name, unit.name, exc)
-                res = PipelineMigrationResult(migrator_name=migrator.name, passed=False, message=str(exc))
-            results.append(res)
-        return results
-
-    return run_parallel_by_unit(units, _run_unit, max_workers, executor=executor)
 
 
 class UnitRunner:

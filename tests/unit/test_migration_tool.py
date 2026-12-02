@@ -17,10 +17,7 @@ from gh_migration_tool.contracts import (
     MigrationStageResult,
     MigrationUnit,
     Migrator,
-    OriginLock,
     OriginSnapshot,
-    PipelineMigrationResult,
-    PipelineMigrator,
     PostCheck,
     PreCheck,
     SetupResult,
@@ -30,7 +27,7 @@ from gh_migration_tool.contracts import (
     WaveLoader,
 )
 from gh_migration_tool.engine.loader import FileWaveLoader
-from gh_migration_tool.runner import MigrationTool, run_origin_lock_operation, run_pipeline_rollback_operation
+from gh_migration_tool.runner import MigrationTool
 from gh_migration_tool.settings import MigrationSettings
 
 _WAVE_PATH = Path("wave.yaml")
@@ -97,55 +94,6 @@ class _StubPostCheck(PostCheck):
     def execute(self, unit: MigrationUnit, migration_result: MigrationStageResult, context: WaveContext) -> CheckResult:
         ok = unit.name not in self._failing
         return CheckResult(self.name, ok, "" if ok else "drift detected")
-
-
-class TestRunOriginLockOperation:
-    def test_given_empty_units_when_running_origin_lock_operation_then_returns_empty_dict(self) -> None:
-        origin_lock = MagicMock(spec=OriginLock)
-        context = WaveContext(settings=MigrationSettings())
-
-        results = run_origin_lock_operation(origin_lock, [], context, operation="lock", max_workers=2)
-
-        assert results == {}
-        origin_lock.lock.assert_not_called()
-
-
-class TestRunPipelineRollbackOperation:
-    def test_given_multiple_migrators_when_running_pipeline_rollback_operation_then_runs_in_reverse_and_isolates_exceptions(self) -> None:
-        events: list[str] = []
-
-        class _Hook(PipelineMigrator):
-            def __init__(self, hook_name: str, *, explode: bool = False) -> None:
-                self._name = hook_name
-                self._explode = explode
-
-            @property
-            def name(self) -> str:
-                return self._name
-
-            def execute(self, unit: MigrationUnit, migration_result: MigrationStageResult, context: WaveContext) -> PipelineMigrationResult:
-                return PipelineMigrationResult(migrator_name=self._name, passed=True)
-
-            def rollback(self, unit: MigrationUnit, context: WaveContext) -> PipelineMigrationResult:
-                events.append(self._name)
-                if self._explode:
-                    raise RuntimeError("boom")
-                return PipelineMigrationResult(migrator_name=self._name, passed=True)
-
-        results = run_pipeline_rollback_operation(
-            [_Hook("first"), _Hook("second", explode=True)], [_unit("repo-a")], WaveContext(settings=MigrationSettings()), max_workers=1
-        )
-
-        assert events == ["second", "first"]
-        assert [r.migrator_name for r in results["repo-a"]] == ["second", "first"]
-        assert results["repo-a"][0].passed is False
-        assert results["repo-a"][1].passed is True
-
-    def test_given_empty_units_or_migrators_when_running_pipeline_rollback_operation_then_returns_empty_dict(self) -> None:
-        context = WaveContext(settings=MigrationSettings())
-
-        assert run_pipeline_rollback_operation([], [_unit("repo-a")], context, max_workers=1) == {}
-        assert run_pipeline_rollback_operation([MagicMock(spec=PipelineMigrator)], [], context, max_workers=1) == {}
 
 
 class TestWaveContextState:

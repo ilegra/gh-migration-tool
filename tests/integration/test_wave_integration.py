@@ -12,7 +12,6 @@ import responses
 from gh_migration_tool import (
     BitbucketCloudOriginLock,
     CheckResult,
-    FileWaveLoader,
     GitHubSetup,
     MigrationSettings,
     MigrationStageResult,
@@ -87,7 +86,6 @@ units:
         encoding="utf-8",
     )
 
-    units = FileWaveLoader().load(manifest)
     inv_client = MagicMock()
     runner = WaveRunner(
         settings=MigrationSettings(),
@@ -98,7 +96,7 @@ units:
         inventory_client=inv_client,
     )
 
-    report = runner.run(units)
+    report = runner.run(manifest)
     rendered = ReportFormatter.to_markdown(report)
 
     assert report.status_counts[UnitStatus.SUCCEEDED] == 1
@@ -246,7 +244,6 @@ units:
             passed = out.returncode == 0 and "name: CI" in out.stdout
             return CheckResult(self.name, passed, "ok" if passed else out.stderr)
 
-    units = FileWaveLoader().load(manifest)
     inv_client = MagicMock()
     runner = WaveRunner(
         settings=MigrationSettings(),
@@ -258,7 +255,7 @@ units:
         pipeline_migrators=[_WorkflowCommitPipelineMigrator()],
     )
 
-    report = runner.run(units)
+    report = runner.run(manifest)
 
     assert report.status_counts[UnitStatus.SUCCEEDED] == 1
     assert len(report.records[0].pipeline_migrations) == 1
@@ -298,7 +295,6 @@ units:
         encoding="utf-8",
     )
 
-    units = FileWaveLoader().load(manifest)
     inv_client = MagicMock()
 
     def _update_progress(
@@ -375,7 +371,7 @@ units:
             inventory_client=inv_client,
             origin_lock=BitbucketCloudOriginLock(),
         )
-        report = runner.run(units)
+        report = runner.run(manifest)
 
     by_name = {r.unit.name: r for r in report.records}
     assert by_name["repo-lock-ok"].status == UnitStatus.SUCCEEDED
@@ -421,7 +417,6 @@ units:
         encoding="utf-8",
     )
 
-    units = FileWaveLoader().load(manifest)
     inv_client = MagicMock()
     runner = WaveRunner(
         settings=MigrationSettings(),
@@ -431,7 +426,7 @@ units:
         post_checks=[],
         inventory_client=inv_client,
     )
-    report = runner.run(units)
+    report = runner.run(manifest)
 
     assert report.status_counts[UnitStatus.SUCCEEDED] == 1
     assert report.records[0].origin_lock_result is None
@@ -511,7 +506,6 @@ units:
                 message="Webhook registration failed",
             )
 
-    units = FileWaveLoader().load(manifest)
     inv_client = MagicMock()
     runner = WaveRunner(
         settings=MigrationSettings(),
@@ -523,7 +517,7 @@ units:
         inventory_client=inv_client,
     )
 
-    report = runner.run(units)
+    report = runner.run(manifest)
 
     assert report.status_counts[UnitStatus.PIPELINE_MIGRATION_FAILED] == 1
     assert (

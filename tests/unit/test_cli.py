@@ -69,6 +69,7 @@ def test_given_all_succeeded_wave_when_running_cli_with_json_out_then_writes_rep
         )
 
     assert exit_code == 0
+    mock_runner.run.assert_called_once_with(manifest)
     payload = json.loads(out_file.read_text(encoding="utf-8"))
     assert payload["total_units"] == 1
     assert payload["status_counts"]["SUCCEEDED"] == 1

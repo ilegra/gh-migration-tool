@@ -19,8 +19,7 @@ def get_commit_log() -> list[str]:
     try:
         latest_tag = (
             subprocess.check_output(  # nosec B603
-                [git_bin, "describe", "--tags", "--abbrev=0"],
-                stderr=subprocess.DEVNULL,
+                [git_bin, "describe", "--tags", "--abbrev=0"], stderr=subprocess.DEVNULL
             )
             .decode("utf-8")
             .strip()
@@ -32,8 +31,7 @@ def get_commit_log() -> list[str]:
     try:
         log_output = (
             subprocess.check_output(  # nosec B603
-                [git_bin, "log", range_spec, "--pretty=format:%s"],
-                stderr=subprocess.DEVNULL,
+                [git_bin, "log", range_spec, "--pretty=format:%s"], stderr=subprocess.DEVNULL
             )
             .decode("utf-8")
             .strip()
@@ -93,13 +91,7 @@ def generate_notes(commits: list[str]) -> str:
 def main() -> None:
     """CLI entrypoint for release notes generation."""
     parser = argparse.ArgumentParser(description="Generate release notes from git log.")
-    parser.add_argument(
-        "--output",
-        "-o",
-        type=str,
-        default="RELEASE_NOTES.md",
-        help="Path to output markdown file",
-    )
+    parser.add_argument("--output", "-o", type=str, default="RELEASE_NOTES.md", help="Path to output markdown file")
     args = parser.parse_args()
 
     commits = get_commit_log()

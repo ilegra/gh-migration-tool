@@ -6,30 +6,16 @@ import json
 from dataclasses import asdict
 from datetime import datetime
 
-from gh_migration_tool.contracts import (
-    UnitExecutionRecord,
-    UnitStatus,
-    WaveReport,
-)
+from gh_migration_tool.contracts import UnitExecutionRecord, UnitStatus, WaveReport
 
 
-def build_wave_report(
-    started_at: datetime,
-    finished_at: datetime,
-    records: list[UnitExecutionRecord],
-) -> WaveReport:
+def build_wave_report(started_at: datetime, finished_at: datetime, records: list[UnitExecutionRecord]) -> WaveReport:
     """Aggregate execution records into a WaveReport."""
     counts: dict[UnitStatus, int] = {status: 0 for status in UnitStatus}
     for record in records:
         counts[record.status] = counts.get(record.status, 0) + 1
 
-    return WaveReport(
-        started_at=started_at,
-        finished_at=finished_at,
-        total_units=len(records),
-        status_counts=counts,
-        records=records,
-    )
+    return WaveReport(started_at=started_at, finished_at=finished_at, total_units=len(records), status_counts=counts, records=records)
 
 
 class ReportFormatter:
@@ -51,15 +37,7 @@ class ReportFormatter:
         for status in UnitStatus.__members__.values():
             lines.append(f"- `{status.value}`: {report.status_counts.get(status, 0)}")
 
-        lines.extend(
-            [
-                "",
-                "## Unit Details",
-                "",
-                "| Unit | Status | Error Summary |",
-                "| :--- | :--- | :--- |",
-            ]
-        )
+        lines.extend(["", "## Unit Details", "", "| Unit | Status | Error Summary |", "| :--- | :--- | :--- |"])
         for rec in report.records:
             err = rec.error_summary.replace("\n", " ").replace("|", "\\|")
             lines.append(f"| {rec.unit.name} | `{rec.status.value}` | {err or '—'} |")
@@ -77,9 +55,7 @@ class ReportFormatter:
             rec["status"] = rec["status"].value
             mig = rec.get("migration_result")
             if mig and mig.get("origin_snapshot"):
-                mig["origin_snapshot"]["captured_at"] = mig["origin_snapshot"][
-                    "captured_at"
-                ].isoformat()
+                mig["origin_snapshot"]["captured_at"] = mig["origin_snapshot"]["captured_at"].isoformat()
             for item in rec.get("pipeline_migrations", []):
                 item.pop("rollback_data", None)
             for item in rec.get("pipeline_rollbacks", []):
@@ -89,10 +65,7 @@ class ReportFormatter:
     @staticmethod
     def to_console(report: WaveReport) -> str:
         """Render WaveReport as a concise console summary."""
-        lines = [
-            f"Migration Wave Complete ({report.total_units} units)",
-            "-" * 50,
-        ]
+        lines = [f"Migration Wave Complete ({report.total_units} units)", "-" * 50]
         for status in UnitStatus.__members__.values():
             count = report.status_counts.get(status, 0)
             if count > 0:

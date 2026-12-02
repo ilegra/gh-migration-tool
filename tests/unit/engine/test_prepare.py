@@ -15,9 +15,7 @@ def _unit(name: str, atomic_group: str | None = None) -> MigrationUnit:
     )
 
 
-def test_given_all_passing_pre_checks_when_preparing_then_all_become_candidates() -> (
-    None
-):
+def test_given_all_passing_pre_checks_when_preparing_then_all_become_candidates() -> None:
     u1, u2 = _unit("repo-a"), _unit("repo-b")
     c1 = CheckResult("c1", True, "ok")
     c2 = CheckResult("c1", True, "ok")
@@ -41,9 +39,7 @@ def test_given_all_passing_pre_checks_when_preparing_then_all_become_candidates(
     assert records["repo-b"].error_summary == ""
 
 
-def test_given_independent_failure_when_preparing_then_only_failed_unit_excluded() -> (
-    None
-):
+def test_given_independent_failure_when_preparing_then_only_failed_unit_excluded() -> None:
     u1, u2 = _unit("repo-a"), _unit("repo-b")
     fail_check = CheckResult("c1", False, "jenkins red")
     pass_check = CheckResult("c1", True, "ok")
@@ -60,9 +56,7 @@ def test_given_independent_failure_when_preparing_then_only_failed_unit_excluded
     assert records["repo-b"].error_summary == ""
 
 
-def test_given_atomic_group_with_one_failure_when_preparing_then_siblings_blocked() -> (
-    None
-):
+def test_given_atomic_group_with_one_failure_when_preparing_then_siblings_blocked() -> None:
     u1 = _unit("backend", atomic_group="checkout")
     u2 = _unit("frontend", atomic_group="checkout")
     u3 = _unit("docs", atomic_group=None)
@@ -83,9 +77,7 @@ def test_given_atomic_group_with_one_failure_when_preparing_then_siblings_blocke
     assert records["docs"].error_summary == ""
 
 
-def test_given_empty_units_when_preparing_then_returns_empty_candidates_and_records() -> (
-    None
-):
+def test_given_empty_units_when_preparing_then_returns_empty_candidates_and_records() -> None:
     candidates, records = prepare_candidates([], {})
 
     assert candidates == []

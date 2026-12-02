@@ -5,14 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from gh_migration_tool.contracts import (
-    MigrationStageResult,
-    MigrationUnit,
-    OriginSnapshot,
-    PipelineMigrationResult,
-    UnitExecutionRecord,
-    UnitStatus,
-)
+from gh_migration_tool.contracts import MigrationStageResult, MigrationUnit, OriginSnapshot, PipelineMigrationResult, UnitExecutionRecord, UnitStatus
 from gh_migration_tool.engine.report import ReportFormatter, build_wave_report
 
 STARTED = datetime(2026, 11, 15, 10, 0, 0, tzinfo=timezone.utc)
@@ -20,29 +13,17 @@ FINISHED = datetime(2026, 11, 15, 10, 5, 0, tzinfo=timezone.utc)
 
 
 def _unit(name: str) -> MigrationUnit:
-    return MigrationUnit(
-        name=name,
-        origin_url=f"https://dev.azure.com/org/p/_git/{name}",
-        destination_url=f"https://github.com/org/{name}.git",
-    )
+    return MigrationUnit(name=name, origin_url=f"https://dev.azure.com/org/p/_git/{name}", destination_url=f"https://github.com/org/{name}.git")
 
 
 class TestBuildWaveReport:
-    def test_given_execution_records_when_building_wave_report_then_aggregates_status_counts(
-        self,
-    ) -> None:
+    def test_given_execution_records_when_building_wave_report_then_aggregates_status_counts(self) -> None:
         records = [
             UnitExecutionRecord(unit=_unit("service-a"), status=UnitStatus.SUCCEEDED),
-            UnitExecutionRecord(
-                unit=_unit("service-b"),
-                status=UnitStatus.MIGRATION_FAILED,
-                error_summary="sync error",
-            ),
+            UnitExecutionRecord(unit=_unit("service-b"), status=UnitStatus.MIGRATION_FAILED, error_summary="sync error"),
         ]
 
-        report = build_wave_report(
-            started_at=STARTED, finished_at=FINISHED, records=records
-        )
+        report = build_wave_report(started_at=STARTED, finished_at=FINISHED, records=records)
 
         assert report.started_at == STARTED
         assert report.finished_at == FINISHED
@@ -60,9 +41,7 @@ class TestBuildWaveReport:
             UnitStatus.INVENTORY_UPDATE_FAILED: 0,
         }
 
-    def test_given_empty_records_when_building_wave_report_then_returns_zero_counts(
-        self,
-    ) -> None:
+    def test_given_empty_records_when_building_wave_report_then_returns_zero_counts(self) -> None:
         report = build_wave_report(started_at=STARTED, finished_at=FINISHED, records=[])
 
         assert report.started_at == STARTED
@@ -73,20 +52,12 @@ class TestBuildWaveReport:
 
 
 class TestReportFormatter:
-    def test_given_wave_report_with_special_chars_when_formatting_markdown_then_escapes_pipes_and_newlines(
-        self,
-    ) -> None:
+    def test_given_wave_report_with_special_chars_when_formatting_markdown_then_escapes_pipes_and_newlines(self) -> None:
         records = [
             UnitExecutionRecord(unit=_unit("service-a"), status=UnitStatus.SUCCEEDED),
-            UnitExecutionRecord(
-                unit=_unit("service-b"),
-                status=UnitStatus.MIGRATION_FAILED,
-                error_summary="line 1\nerr | detail",
-            ),
+            UnitExecutionRecord(unit=_unit("service-b"), status=UnitStatus.MIGRATION_FAILED, error_summary="line 1\nerr | detail"),
         ]
-        report = build_wave_report(
-            started_at=STARTED, finished_at=FINISHED, records=records
-        )
+        report = build_wave_report(started_at=STARTED, finished_at=FINISHED, records=records)
 
         md = ReportFormatter.to_markdown(report)
 
@@ -96,26 +67,18 @@ class TestReportFormatter:
         assert "| service-a | `SUCCEEDED` | — |" in md
         assert "| service-b | `MIGRATION_FAILED` | line 1 err \\| detail |" in md
 
-    def test_given_wave_report_with_origin_snapshot_when_formatting_json_then_serializes_datetimes_and_enums(
-        self,
-    ) -> None:
+    def test_given_wave_report_with_origin_snapshot_when_formatting_json_then_serializes_datetimes_and_enums(self) -> None:
         captured = datetime(2026, 11, 15, 10, 1, 0, tzinfo=timezone.utc)
         records = [
             UnitExecutionRecord(
                 unit=_unit("service-a"),
                 status=UnitStatus.SUCCEEDED,
                 migration_result=MigrationStageResult(
-                    unit_name="service-a",
-                    passed=True,
-                    origin_snapshot=OriginSnapshot(
-                        captured_at=captured, branch_heads={"main": "abc123"}
-                    ),
+                    unit_name="service-a", passed=True, origin_snapshot=OriginSnapshot(captured_at=captured, branch_heads={"main": "abc123"})
                 ),
-            ),
+            )
         ]
-        report = build_wave_report(
-            started_at=STARTED, finished_at=FINISHED, records=records
-        )
+        report = build_wave_report(started_at=STARTED, finished_at=FINISHED, records=records)
 
         payload = json.loads(ReportFormatter.to_json(report))
 
@@ -124,25 +87,14 @@ class TestReportFormatter:
         assert payload["total_units"] == 1
         assert payload["status_counts"]["SUCCEEDED"] == 1
         assert payload["records"][0]["status"] == "SUCCEEDED"
-        assert (
-            payload["records"][0]["migration_result"]["origin_snapshot"]["captured_at"]
-            == captured.isoformat()
-        )
+        assert payload["records"][0]["migration_result"]["origin_snapshot"]["captured_at"] == captured.isoformat()
 
-    def test_given_wave_report_when_formatting_console_then_renders_non_zero_statuses_and_unit_lines(
-        self,
-    ) -> None:
+    def test_given_wave_report_when_formatting_console_then_renders_non_zero_statuses_and_unit_lines(self) -> None:
         records = [
             UnitExecutionRecord(unit=_unit("service-a"), status=UnitStatus.SUCCEEDED),
-            UnitExecutionRecord(
-                unit=_unit("service-b"),
-                status=UnitStatus.MIGRATION_FAILED,
-                error_summary="sync error",
-            ),
+            UnitExecutionRecord(unit=_unit("service-b"), status=UnitStatus.MIGRATION_FAILED, error_summary="sync error"),
         ]
-        report = build_wave_report(
-            started_at=STARTED, finished_at=FINISHED, records=records
-        )
+        report = build_wave_report(started_at=STARTED, finished_at=FINISHED, records=records)
 
         console = ReportFormatter.to_console(report)
 
@@ -153,36 +105,24 @@ class TestReportFormatter:
         assert "  [SUCCEEDED] service-a" in console
         assert "  [MIGRATION_FAILED] service-b - sync error" in console
 
-    def test_given_pipeline_rollbacks_and_rollback_data_when_formatting_json_then_serializes_rollbacks_and_omits_rollback_data(
-        self,
-    ) -> None:
+    def test_given_pipeline_rollbacks_and_rollback_data_when_formatting_json_then_serializes_rollbacks_and_omits_rollback_data(self) -> None:
         records = [
             UnitExecutionRecord(
                 unit=_unit("service-a"),
                 status=UnitStatus.PIPELINE_MIGRATION_FAILED,
                 pipeline_migrations=[
                     PipelineMigrationResult(
-                        migrator_name="jenkins_scm",
-                        passed=True,
-                        already_in_target_state=False,
-                        message="updated",
-                        rollback_data=object(),
-                    ),
+                        migrator_name="jenkins_scm", passed=True, already_in_target_state=False, message="updated", rollback_data=object()
+                    )
                 ],
                 pipeline_rollbacks=[
                     PipelineMigrationResult(
-                        migrator_name="jenkins_scm",
-                        passed=True,
-                        already_in_target_state=False,
-                        message="restored",
-                        rollback_data=object(),
-                    ),
+                        migrator_name="jenkins_scm", passed=True, already_in_target_state=False, message="restored", rollback_data=object()
+                    )
                 ],
-            ),
+            )
         ]
-        report = build_wave_report(
-            started_at=STARTED, finished_at=FINISHED, records=records
-        )
+        report = build_wave_report(started_at=STARTED, finished_at=FINISHED, records=records)
 
         payload = json.loads(ReportFormatter.to_json(report))
         rec = payload["records"][0]

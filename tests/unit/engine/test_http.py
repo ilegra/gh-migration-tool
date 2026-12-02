@@ -18,9 +18,7 @@ from gh_migration_tool.engine._http import (
 
 
 class TestBuildHttpSession:
-    def test_given_default_args_when_building_http_session_then_mounts_timeout_and_retry_adapters(
-        self,
-    ) -> None:
+    def test_given_default_args_when_building_http_session_then_mounts_timeout_and_retry_adapters(self) -> None:
         session = build_http_session()
 
         for scheme in ("https://", "http://"):
@@ -29,24 +27,14 @@ class TestBuildHttpSession:
             assert adapter.timeout == DEFAULT_HTTP_TIMEOUT_SECONDS
             assert adapter.max_retries.total == DEFAULT_HTTP_MAX_RETRIES
             assert adapter.max_retries.backoff_factor == DEFAULT_HTTP_BACKOFF_FACTOR
-            assert (
-                tuple(adapter.max_retries.status_forcelist or ())
-                == RETRYABLE_STATUS_CODES
-            )
+            assert tuple(adapter.max_retries.status_forcelist or ()) == RETRYABLE_STATUS_CODES
             assert adapter.max_retries.respect_retry_after_header is True
             assert "POST" in (adapter.max_retries.allowed_methods or ())
 
     @responses.activate
-    def test_given_transient_503_then_200_when_calling_session_then_retries_and_succeeds(
-        self,
-    ) -> None:
+    def test_given_transient_503_then_200_when_calling_session_then_retries_and_succeeds(self) -> None:
         responses.add(responses.POST, "https://example.com/resource", status=503)
-        responses.add(
-            responses.POST,
-            "https://example.com/resource",
-            json={"ok": True},
-            status=200,
-        )
+        responses.add(responses.POST, "https://example.com/resource", json={"ok": True}, status=200)
 
         session = build_http_session(timeout=10.0, max_retries=2, backoff_factor=0.01)
         resp = session.post("https://example.com/resource")
@@ -57,9 +45,7 @@ class TestBuildHttpSession:
 
 
 class TestTimeoutHTTPAdapter:
-    def test_given_session_without_explicit_timeout_when_sending_request_then_applies_default_timeout(
-        self,
-    ) -> None:
+    def test_given_session_without_explicit_timeout_when_sending_request_then_applies_default_timeout(self) -> None:
         adapter = TimeoutHTTPAdapter(timeout=12.5)
         prepared = requests.Request("GET", "https://example.com").prepare()
         captured: dict[str, object] = {}

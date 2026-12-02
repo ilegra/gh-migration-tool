@@ -62,19 +62,8 @@ def run_origin_lock_operation(
         try:
             return invoke(unit, context)
         except Exception as exc:
-            logger.error(
-                "OriginLock '%s' %s failed for unit '%s': %s",
-                origin_lock.name,
-                operation,
-                unit.name,
-                exc,
-            )
-            return OriginLockResult(
-                unit_name=unit.name,
-                passed=False,
-                lock_name=origin_lock.name,
-                message=str(exc),
-            )
+            logger.error("OriginLock '%s' %s failed for unit '%s': %s", origin_lock.name, operation, unit.name, exc)
+            return OriginLockResult(unit_name=unit.name, passed=False, lock_name=origin_lock.name, message=str(exc))
 
     return run_parallel_by_unit(units, _run_unit, max_workers, executor=executor)
 
@@ -99,17 +88,8 @@ def run_pipeline_rollback_operation(
             try:
                 res = migrator.rollback(unit, context)
             except Exception as exc:
-                logger.error(
-                    "PipelineMigrator '%s' rollback failed for unit '%s': %s",
-                    migrator.name,
-                    unit.name,
-                    exc,
-                )
-                res = PipelineMigrationResult(
-                    migrator_name=migrator.name,
-                    passed=False,
-                    message=str(exc),
-                )
+                logger.error("PipelineMigrator '%s' rollback failed for unit '%s': %s", migrator.name, unit.name, exc)
+                res = PipelineMigrationResult(migrator_name=migrator.name, passed=False, message=str(exc))
             results.append(res)
         return results
 
@@ -133,25 +113,15 @@ class WaveRunner:
         wave_loader: WaveLoader | None = None,
     ) -> None:
         if inventory_client is None:
-            raise ValueError(
-                "inventory_client must be provided via dependency injection."
-            )
+            raise ValueError("inventory_client must be provided via dependency injection.")
         self.settings = settings
-        self.pre_checks: list[PreCheck] = (
-            list(pre_checks) if pre_checks is not None else [JenkinsJobPreCheck()]
-        )
+        self.pre_checks: list[PreCheck] = list(pre_checks) if pre_checks is not None else [JenkinsJobPreCheck()]
         self.github_setup: GitHubSetup = github_setup or GitHubApiSetup()
         self.migrator: Migrator = migrator or GitSyncMigrator()
-        self.post_checks: list[PostCheck] = (
-            list(post_checks) if post_checks is not None else [SourceDriftPostCheck()]
-        )
-        self.pipeline_migrators: list[PipelineMigrator] = (
-            list(pipeline_migrators) if pipeline_migrators is not None else []
-        )
+        self.post_checks: list[PostCheck] = list(post_checks) if post_checks is not None else [SourceDriftPostCheck()]
+        self.pipeline_migrators: list[PipelineMigrator] = list(pipeline_migrators) if pipeline_migrators is not None else []
         self.origin_lock: OriginLock | None = origin_lock
-        self.wave_loader: WaveLoader = (
-            wave_loader if wave_loader is not None else FileWaveLoader()
-        )
+        self.wave_loader: WaveLoader = wave_loader if wave_loader is not None else FileWaveLoader()
         self._token_provider: TokenProvider | None = token_provider
         self._inventory_client: InventoryClient = inventory_client
 
@@ -169,17 +139,11 @@ class WaveRunner:
             with state_lock:
                 return pipeline_state.get((unit_name, migrator_name))
 
-        def _write_pipeline_state(
-            unit_name: str, migrator_name: str, value: Any
-        ) -> None:
+        def _write_pipeline_state(unit_name: str, migrator_name: str, value: Any) -> None:
             with state_lock:
                 pipeline_state[(unit_name, migrator_name)] = value
 
-        context = WaveContext(
-            settings=self.settings,
-            github_token_provider=self._token_provider,
-            state_reader=_read_pipeline_state,
-        )
+        context = WaveContext(settings=self.settings, github_token_provider=self._token_provider, state_reader=_read_pipeline_state)
         max_workers = max(1, self.settings.max_workers)
 
         logger.info("Starting Migration Wave with %d units", len(units))
@@ -188,27 +152,13 @@ class WaveRunner:
             pre_results = self._run_pre_checks(units, context, executor)
             candidates, records = prepare_candidates(units, pre_results)
             setup_passed_units = self._run_github_setup(candidates, records, context)
-            migrated_units, mig_results = self._run_migrations(
-                setup_passed_units, records, context, max_workers, executor
-            )
+            migrated_units, mig_results = self._run_migrations(setup_passed_units, records, context, max_workers, executor)
             pipeline_ready_units = self._run_pipeline_migrators(
-                migrated_units,
-                mig_results,
-                records,
-                context,
-                max_workers,
-                executor,
-                _write_pipeline_state,
+                migrated_units, mig_results, records, context, max_workers, executor, _write_pipeline_state
             )
-            verified_units = self._run_post_checks(
-                pipeline_ready_units, mig_results, records, context, executor
-            )
-            inventory_units = self._run_origin_lock(
-                verified_units, records, context, max_workers, executor
-            )
-            self._run_inventory_update(
-                inventory_units, records, context, max_workers, executor
-            )
+            verified_units = self._run_post_checks(pipeline_ready_units, mig_results, records, context, executor)
+            inventory_units = self._run_origin_lock(verified_units, records, context, max_workers, executor)
+            self._run_inventory_update(inventory_units, records, context, max_workers, executor)
 
         ordered_records: list[UnitExecutionRecord] = [records[u.name] for u in units]
         finished_at = datetime.now(timezone.utc)
@@ -225,25 +175,15 @@ class WaveRunner:
         if not units or not checks:
             return results
 
-        ordered: dict[str, list[CheckResult | None]] = {
-            u.name: [None] * len(checks) for u in units
-        }
+        ordered: dict[str, list[CheckResult | None]] = {u.name: [None] * len(checks) for u in units}
 
         def _safe_execute(check: Any, unit: MigrationUnit) -> CheckResult:
             try:
                 return invoke(check, unit)
             except Exception as exc:
-                return CheckResult(
-                    check_name=check.name,
-                    passed=False,
-                    message=str(exc),
-                )
+                return CheckResult(check_name=check.name, passed=False, message=str(exc))
 
-        future_to_key = {
-            executor.submit(_safe_execute, check, unit): (unit.name, idx)
-            for unit in units
-            for idx, check in enumerate(checks)
-        }
+        future_to_key = {executor.submit(_safe_execute, check, unit): (unit.name, idx) for unit in units for idx, check in enumerate(checks)}
         for future in as_completed(future_to_key):
             unit_name, idx = future_to_key[future]
             ordered[unit_name][idx] = future.result()
@@ -252,24 +192,11 @@ class WaveRunner:
             results[unit_name] = [c for c in unit_checks if c is not None]
         return results
 
-    def _run_pre_checks(
-        self,
-        units: list[MigrationUnit],
-        context: WaveContext,
-        executor: ThreadPoolExecutor,
-    ) -> dict[str, list[CheckResult]]:
-        return self._run_unit_checks(
-            units,
-            self.pre_checks,
-            lambda check, unit: check.execute(unit, context),
-            executor,
-        )
+    def _run_pre_checks(self, units: list[MigrationUnit], context: WaveContext, executor: ThreadPoolExecutor) -> dict[str, list[CheckResult]]:
+        return self._run_unit_checks(units, self.pre_checks, lambda check, unit: check.execute(unit, context), executor)
 
     def _run_github_setup(
-        self,
-        candidates: list[MigrationUnit],
-        records: dict[str, UnitExecutionRecord],
-        context: WaveContext,
+        self, candidates: list[MigrationUnit], records: dict[str, UnitExecutionRecord], context: WaveContext
     ) -> list[MigrationUnit]:
         setup_results = self.github_setup.setup_wave(candidates, context)
         passed_units: list[MigrationUnit] = []
@@ -280,9 +207,7 @@ class WaveRunner:
                 passed_units.append(unit)
             else:
                 records[unit.name].status = UnitStatus.GITHUB_SETUP_FAILED
-                records[unit.name].error_summary = (
-                    s_res.message if s_res else "GitHub setup returned no result."
-                )
+                records[unit.name].error_summary = s_res.message if s_res else "GitHub setup returned no result."
         return passed_units
 
     def _run_migrations(
@@ -297,15 +222,9 @@ class WaveRunner:
             try:
                 return self.migrator.migrate(unit, context)
             except Exception as exc:
-                return MigrationStageResult(
-                    unit_name=unit.name,
-                    passed=False,
-                    errors=[str(exc)],
-                )
+                return MigrationStageResult(unit_name=unit.name, passed=False, errors=[str(exc)])
 
-        mig_results = run_parallel_by_unit(
-            units, _migrate_unit, max_workers, executor=executor
-        )
+        mig_results = run_parallel_by_unit(units, _migrate_unit, max_workers, executor=executor)
         migrated_units: list[MigrationUnit] = []
         for unit in units:
             m_res = mig_results[unit.name]
@@ -314,9 +233,7 @@ class WaveRunner:
                 migrated_units.append(unit)
             else:
                 records[unit.name].status = UnitStatus.MIGRATION_FAILED
-                records[unit.name].error_summary = (
-                    "; ".join(m_res.errors) or "Migration failed."
-                )
+                records[unit.name].error_summary = "; ".join(m_res.errors) or "Migration failed."
         return migrated_units, mig_results
 
     def _run_pipeline_migrators(
@@ -338,17 +255,8 @@ class WaveRunner:
                 try:
                     res = hook.execute(unit, mig_results[unit.name], context)
                 except Exception as exc:
-                    logger.error(
-                        "PipelineMigrator '%s' failed for unit '%s': %s",
-                        hook.name,
-                        unit.name,
-                        exc,
-                    )
-                    res = PipelineMigrationResult(
-                        migrator_name=hook.name,
-                        passed=False,
-                        message=str(exc),
-                    )
+                    logger.error("PipelineMigrator '%s' failed for unit '%s': %s", hook.name, unit.name, exc)
+                    res = PipelineMigrationResult(migrator_name=hook.name, passed=False, message=str(exc))
                 if res.rollback_data is not None:
                     write_state(unit.name, hook.name, res.rollback_data)
                     res.rollback_data = None
@@ -357,9 +265,7 @@ class WaveRunner:
                     break
             return results
 
-        hook_results = run_parallel_by_unit(
-            units, _run_unit_hooks, max_workers, executor=executor
-        )
+        hook_results = run_parallel_by_unit(units, _run_unit_hooks, max_workers, executor=executor)
         ready_units: list[MigrationUnit] = []
         failed_units: list[MigrationUnit] = []
         for unit in units:
@@ -368,18 +274,12 @@ class WaveRunner:
             if all(h.passed for h in unit_hooks):
                 ready_units.append(unit)
             else:
-                failed_msgs = [
-                    h.message for h in unit_hooks if not h.passed and h.message
-                ]
+                failed_msgs = [h.message for h in unit_hooks if not h.passed and h.message]
                 records[unit.name].status = UnitStatus.PIPELINE_MIGRATION_FAILED
-                records[unit.name].error_summary = (
-                    "; ".join(failed_msgs) or "Pipeline migration failed."
-                )
+                records[unit.name].error_summary = "; ".join(failed_msgs) or "Pipeline migration failed."
                 failed_units.append(unit)
 
-        self._rollback_pipeline_migrators(
-            failed_units, records, context, max_workers, executor
-        )
+        self._rollback_pipeline_migrators(failed_units, records, context, max_workers, executor)
         return ready_units
 
     def _rollback_pipeline_migrators(
@@ -398,11 +298,7 @@ class WaveRunner:
         for unit in failed_units:
             completed = records[unit.name].pipeline_migrations
             to_revert = [
-                migrator
-                for migrator, res in zip(
-                    self.pipeline_migrators, completed, strict=False
-                )
-                if res.passed and not res.already_in_target_state
+                migrator for migrator, res in zip(self.pipeline_migrators, completed, strict=False) if res.passed and not res.already_in_target_state
             ]
             if to_revert:
                 unit_migrators[unit.name] = to_revert
@@ -411,10 +307,7 @@ class WaveRunner:
         if not units_to_rollback:
             return
 
-        logger.info(
-            "Rolling back pipeline migrators for %d unit(s) after pipeline failure",
-            len(units_to_rollback),
-        )
+        logger.info("Rolling back pipeline migrators for %d unit(s) after pipeline failure", len(units_to_rollback))
 
         def _rollback_unit(unit: MigrationUnit) -> list[PipelineMigrationResult]:
             results: list[PipelineMigrationResult] = []
@@ -422,39 +315,22 @@ class WaveRunner:
                 try:
                     res = migrator.rollback(unit, context)
                 except Exception as exc:
-                    logger.error(
-                        "PipelineMigrator '%s' rollback failed for unit '%s': %s",
-                        migrator.name,
-                        unit.name,
-                        exc,
-                    )
-                    res = PipelineMigrationResult(
-                        migrator_name=migrator.name,
-                        passed=False,
-                        message=str(exc),
-                    )
+                    logger.error("PipelineMigrator '%s' rollback failed for unit '%s': %s", migrator.name, unit.name, exc)
+                    res = PipelineMigrationResult(migrator_name=migrator.name, passed=False, message=str(exc))
                 results.append(res)
             return results
 
-        rollback_results = run_parallel_by_unit(
-            units_to_rollback, _rollback_unit, max_workers, executor=executor
-        )
+        rollback_results = run_parallel_by_unit(units_to_rollback, _rollback_unit, max_workers, executor=executor)
         for unit in units_to_rollback:
             unit_rollbacks = rollback_results.get(unit.name, [])
             records[unit.name].pipeline_rollbacks = unit_rollbacks
             for rb in unit_rollbacks:
                 if not rb.passed:
                     rollback_err = rb.message or "Pipeline rollback failed."
-                    logger.error(
-                        "Pipeline rollback '%s' failed for unit '%s': %s",
-                        rb.migrator_name,
-                        unit.name,
-                        rollback_err,
-                    )
-                    records[unit.name].error_summary = (
-                        f"{records[unit.name].error_summary}; "
-                        f"Pipeline rollback failed ({rb.migrator_name}): {rollback_err}"
-                    )
+                    logger.error("Pipeline rollback '%s' failed for unit '%s': %s", rb.migrator_name, unit.name, rollback_err)
+                    records[
+                        unit.name
+                    ].error_summary = f"{records[unit.name].error_summary}; Pipeline rollback failed ({rb.migrator_name}): {rollback_err}"
 
     def _run_post_checks(
         self,
@@ -465,10 +341,7 @@ class WaveRunner:
         executor: ThreadPoolExecutor,
     ) -> list[MigrationUnit]:
         post_results = self._run_unit_checks(
-            units,
-            self.post_checks,
-            lambda check, unit: check.execute(unit, mig_results[unit.name], context),
-            executor,
+            units, self.post_checks, lambda check, unit: check.execute(unit, mig_results[unit.name], context), executor
         )
         verified_units: list[MigrationUnit] = []
         for unit in units:
@@ -479,9 +352,7 @@ class WaveRunner:
             else:
                 failed_msgs = [c.message for c in checks if not c.passed and c.message]
                 records[unit.name].status = UnitStatus.POST_CHECK_FAILED
-                records[unit.name].error_summary = (
-                    "; ".join(failed_msgs) or "Post-check failed."
-                )
+                records[unit.name].error_summary = "; ".join(failed_msgs) or "Post-check failed."
         return verified_units
 
     def _run_origin_lock(
@@ -496,14 +367,7 @@ class WaveRunner:
             return units
 
         to_lock = [u for u in units if u.lock_origin]
-        lock_results = run_origin_lock_operation(
-            self.origin_lock,
-            to_lock,
-            context,
-            operation="lock",
-            max_workers=max_workers,
-            executor=executor,
-        )
+        lock_results = run_origin_lock_operation(self.origin_lock, to_lock, context, operation="lock", max_workers=max_workers, executor=executor)
         inventory_units: list[MigrationUnit] = []
         for unit in units:
             if not unit.lock_origin:
@@ -515,9 +379,7 @@ class WaveRunner:
                 inventory_units.append(unit)
             else:
                 records[unit.name].status = UnitStatus.ORIGIN_LOCK_FAILED
-                records[unit.name].error_summary = (
-                    l_res.message if l_res and l_res.message else "Origin lock failed."
-                )
+                records[unit.name].error_summary = l_res.message if l_res and l_res.message else "Origin lock failed."
         return inventory_units
 
     def _run_inventory_update(
@@ -528,29 +390,19 @@ class WaveRunner:
         max_workers: int,
         executor: ThreadPoolExecutor,
     ) -> None:
-        inv_results = update_inventory(
-            units, self.settings, inventory_client=self._inventory_client
-        )
+        inv_results = update_inventory(units, self.settings, inventory_client=self._inventory_client)
         rollback_units: list[MigrationUnit] = []
         for unit in units:
             i_res = inv_results.get(unit.name)
             records[unit.name].inventory_result = i_res
             if i_res is None or not i_res.passed:
                 records[unit.name].status = UnitStatus.INVENTORY_UPDATE_FAILED
-                records[unit.name].error_summary = (
-                    i_res.message if i_res else "Inventory update returned no result."
-                )
+                records[unit.name].error_summary = i_res.message if i_res else "Inventory update returned no result."
                 lock_res = records[unit.name].origin_lock_result
-                if (
-                    lock_res is not None
-                    and lock_res.passed
-                    and not lock_res.already_in_target_state
-                ):
+                if lock_res is not None and lock_res.passed and not lock_res.already_in_target_state:
                     rollback_units.append(unit)
 
-        self._rollback_origin_locks(
-            rollback_units, records, context, max_workers, executor
-        )
+        self._rollback_origin_locks(rollback_units, records, context, max_workers, executor)
 
     def _rollback_origin_locks(
         self,
@@ -563,33 +415,14 @@ class WaveRunner:
         if self.origin_lock is None or not rollback_units:
             return
 
-        logger.info(
-            "Rolling back origin lock for %d unit(s) after inventory update failure",
-            len(rollback_units),
-        )
+        logger.info("Rolling back origin lock for %d unit(s) after inventory update failure", len(rollback_units))
         unlock_results = run_origin_lock_operation(
-            self.origin_lock,
-            rollback_units,
-            context,
-            operation="unlock",
-            max_workers=max_workers,
-            executor=executor,
+            self.origin_lock, rollback_units, context, operation="unlock", max_workers=max_workers, executor=executor
         )
         for unit in rollback_units:
             u_res = unlock_results.get(unit.name)
             records[unit.name].origin_unlock_result = u_res
             if u_res is None or not u_res.passed:
-                rollback_err = (
-                    u_res.message
-                    if u_res and u_res.message
-                    else "Origin unlock rollback failed."
-                )
-                logger.error(
-                    "Origin lock rollback failed for unit '%s': %s",
-                    unit.name,
-                    rollback_err,
-                )
-                records[unit.name].error_summary = (
-                    f"{records[unit.name].error_summary}; "
-                    f"Rollback failed: {rollback_err}"
-                )
+                rollback_err = u_res.message if u_res and u_res.message else "Origin unlock rollback failed."
+                logger.error("Origin lock rollback failed for unit '%s': %s", unit.name, rollback_err)
+                records[unit.name].error_summary = f"{records[unit.name].error_summary}; Rollback failed: {rollback_err}"

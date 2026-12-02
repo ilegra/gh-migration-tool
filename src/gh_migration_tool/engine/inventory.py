@@ -4,20 +4,14 @@ from __future__ import annotations
 
 import logging
 
-from gh_migration_tool.contracts import (
-    InventoryClient,
-    InventoryUpdateResult,
-    MigrationUnit,
-)
+from gh_migration_tool.contracts import InventoryClient, InventoryUpdateResult, MigrationUnit
 from gh_migration_tool.settings import MigrationSettings
 
 logger = logging.getLogger(__name__)
 
 
 def update_inventory(
-    verified_units: list[MigrationUnit],
-    settings: MigrationSettings,
-    inventory_client: InventoryClient,
+    verified_units: list[MigrationUnit], settings: MigrationSettings, inventory_client: InventoryClient
 ) -> dict[str, InventoryUpdateResult]:
     """Update inventory status for all verified Migration Units.
 
@@ -42,24 +36,12 @@ def update_inventory(
     target_status = settings.inventory_target_status
     for unit in verified_units:
         try:
-            inventory_client.update_progress(
-                repository_name=unit.name,
-                status=target_status,
-                project=unit.project,
-            )
+            inventory_client.update_progress(repository_name=unit.name, status=target_status, project=unit.project)
             results[unit.name] = InventoryUpdateResult(
-                unit_name=unit.name,
-                passed=True,
-                target_status=target_status,
-                message=f"Updated inventory status to '{target_status}'.",
+                unit_name=unit.name, passed=True, target_status=target_status, message=f"Updated inventory status to '{target_status}'."
             )
         except Exception as exc:
             logger.error("Failed to update inventory for unit '%s': %s", unit.name, exc)
-            results[unit.name] = InventoryUpdateResult(
-                unit_name=unit.name,
-                passed=False,
-                target_status=target_status,
-                message=str(exc),
-            )
+            results[unit.name] = InventoryUpdateResult(unit_name=unit.name, passed=False, target_status=target_status, message=str(exc))
 
     return results

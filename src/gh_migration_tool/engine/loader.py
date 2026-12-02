@@ -39,19 +39,14 @@ class FileWaveLoader(WaveLoader):
         try:
             raw_text = source.read_text(encoding="utf-8")
         except (FileNotFoundError, IsADirectoryError) as exc:
-            raise FileNotFoundError(
-                f"Wave manifest file not found: '{source}'."
-            ) from exc
+            raise FileNotFoundError(f"Wave manifest file not found: '{source}'.") from exc
 
         if suffix in (".yaml", ".yml"):
             parsed = yaml.safe_load(raw_text)
         elif suffix == ".json":
             parsed = json.loads(raw_text)
         else:
-            raise ValueError(
-                f"Unsupported wave manifest format '{suffix}'. "
-                "Expected .yaml, .yml, or .json."
-            )
+            raise ValueError(f"Unsupported wave manifest format '{suffix}'. Expected .yaml, .yml, or .json.")
 
         if isinstance(parsed, dict):
             raw_units = parsed.get("units")
@@ -60,10 +55,7 @@ class FileWaveLoader(WaveLoader):
         elif isinstance(parsed, list):
             raw_units = parsed
         else:
-            raise ValueError(
-                "Wave manifest must be a YAML/JSON list or an object "
-                "with a 'units' key."
-            )
+            raise ValueError("Wave manifest must be a YAML/JSON list or an object with a 'units' key.")
 
         if not isinstance(raw_units, list):
             raise ValueError("'units' in wave manifest must be a list.")
@@ -84,22 +76,13 @@ class FileWaveLoader(WaveLoader):
         if not name:
             raise ValueError(f"Unit at index {index} is missing required field 'name'.")
         if not origin_url:
-            raise ValueError(
-                f"Unit '{name}' at index {index} is missing "
-                "required field 'origin_url'."
-            )
+            raise ValueError(f"Unit '{name}' at index {index} is missing required field 'origin_url'.")
         if not destination_url:
-            raise ValueError(
-                f"Unit '{name}' at index {index} is missing "
-                "required field 'destination_url'."
-            )
+            raise ValueError(f"Unit '{name}' at index {index} is missing required field 'destination_url'.")
 
         visibility = raw.get("visibility", "private")
         if visibility not in _VALID_VISIBILITIES:
-            raise ValueError(
-                f"Unit '{name}' has invalid visibility '{visibility}'. "
-                f"Expected one of {_VALID_VISIBILITIES}."
-            )
+            raise ValueError(f"Unit '{name}' has invalid visibility '{visibility}'. Expected one of {_VALID_VISIBILITIES}.")
 
         raw_lock = raw.get("lock_origin", True)
         if raw_lock is None:
@@ -107,10 +90,7 @@ class FileWaveLoader(WaveLoader):
         elif isinstance(raw_lock, bool):
             lock_origin = raw_lock
         else:
-            raise ValueError(
-                f"Unit '{name}' has invalid lock_origin '{raw_lock}'. "
-                "Expected a boolean."
-            )
+            raise ValueError(f"Unit '{name}' has invalid lock_origin '{raw_lock}'. Expected a boolean.")
 
         raw_repo_settings = raw.get("repository_settings")
         if raw_repo_settings is None:
@@ -118,10 +98,7 @@ class FileWaveLoader(WaveLoader):
         elif isinstance(raw_repo_settings, dict):
             repository_settings = dict(raw_repo_settings)
         else:
-            raise ValueError(
-                f"Unit '{name}' has invalid repository_settings "
-                f"'{raw_repo_settings}'. Expected a mapping/object."
-            )
+            raise ValueError(f"Unit '{name}' has invalid repository_settings '{raw_repo_settings}'. Expected a mapping/object.")
 
         return MigrationUnit(
             name=name,
@@ -132,9 +109,7 @@ class FileWaveLoader(WaveLoader):
             origin_provider=raw.get("origin_provider"),
             branch_mapping=dict(raw.get("branch_mapping") or {}),
             origin_exclusive_paths=list(raw.get("origin_exclusive_paths") or []),
-            destination_exclusive_paths=list(
-                raw.get("destination_exclusive_paths") or []
-            ),
+            destination_exclusive_paths=list(raw.get("destination_exclusive_paths") or []),
             visibility=cast(RepoVisibility, visibility),
             repository_settings=repository_settings,
             teams=dict(raw.get("teams") or {}),

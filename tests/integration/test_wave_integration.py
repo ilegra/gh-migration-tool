@@ -18,6 +18,8 @@ from gh_migration_tool import (
     MigrationTool,
     MigrationUnit,
     Migrator,
+    OriginLock,
+    OriginLockResult,
     OriginSnapshot,
     PipelineMigrationResult,
     PipelineMigrator,
@@ -385,3 +387,74 @@ units:
     assert len(report.records[0].pipeline_rollbacks) == 1
     assert report.records[0].pipeline_rollbacks[0].passed is True
     inv_client.update_progress.assert_not_called()
+
+
+def test_given_inventory_failure_after_pipeline_and_origin_lock_when_running_wave_then_unlocks_origin_and_restores_pipeline_state(
+    tmp_path: Path,
+) -> None:
+    manifest = tmp_path / "wave_full_rollback.yaml"
+    manifest.write_text(
+        """
+units:
+  - name: service-api
+    origin_url: https://bitbucket.org/acme-ws/service-api.git
+    destination_url: https://github.com/acme/service-api.git
+""",
+        encoding="utf-8",
+    )
+
+    jenkins_configs: dict[str, str] = {"service-api": "<project><scm>BitbucketSCMSource</scm></project>"}
+    lock_events: list[str] = []
+
+    class _JenkinsScmMigrator(PipelineMigrator):
+        @property
+        def name(self) -> str:
+            return "jenkins_scm_update"
+
+        def execute(self, unit: MigrationUnit, migration_result: MigrationStageResult, context: WaveContext) -> PipelineMigrationResult:
+            previous_xml = jenkins_configs[unit.name]
+            jenkins_configs[unit.name] = "<project><scm>GitHubSCMSource</scm></project>"
+            return PipelineMigrationResult(migrator_name=self.name, passed=True, message="Updated Jenkins SCM", rollback_data=previous_xml)
+
+        def rollback(self, unit: MigrationUnit, context: WaveContext) -> PipelineMigrationResult:
+            previous_xml = context.get_pipeline_state(unit.name, self.name)
+            if not isinstance(previous_xml, str):
+                return PipelineMigrationResult(migrator_name=self.name, passed=False, message="Missing cached Jenkins config.xml")
+            jenkins_configs[unit.name] = previous_xml
+            return PipelineMigrationResult(migrator_name=self.name, passed=True, message="Restored Jenkins config.xml")
+
+    class _StubOriginLock(OriginLock):
+        @property
+        def name(self) -> str:
+            return "stub_origin_lock"
+
+        def lock(self, unit: MigrationUnit, context: WaveContext) -> OriginLockResult:
+            lock_events.append(f"lock:{unit.name}")
+            return OriginLockResult(unit_name=unit.name, passed=True, lock_name=self.name)
+
+        def unlock(self, unit: MigrationUnit, context: WaveContext) -> OriginLockResult:
+            lock_events.append(f"unlock:{unit.name}")
+            return OriginLockResult(unit_name=unit.name, passed=True, lock_name=self.name)
+
+    inv_client = MagicMock()
+    inv_client.update_progress.side_effect = RuntimeError("inventory unavailable")
+
+    runner = MigrationTool(
+        settings=MigrationSettings(),
+        pre_checks=[_PassPre()],
+        github_setup=_PassSetup(),
+        migrator=_PassMigrator(),
+        pipeline_migrators=[_JenkinsScmMigrator()],
+        post_checks=[_PassPost()],
+        origin_lock=_StubOriginLock(),
+        inventory_client=inv_client,
+    )
+
+    report = runner.run(manifest)
+
+    assert report.status_counts[UnitStatus.INVENTORY_UPDATE_FAILED] == 1
+    assert lock_events == ["lock:service-api", "unlock:service-api"]
+    assert jenkins_configs["service-api"] == "<project><scm>BitbucketSCMSource</scm></project>"
+    assert report.records[0].origin_unlock_result is not None and report.records[0].origin_unlock_result.passed is True
+    assert len(report.records[0].pipeline_rollbacks) == 1
+    assert report.records[0].pipeline_rollbacks[0].passed is True

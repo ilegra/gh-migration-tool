@@ -451,3 +451,84 @@ class TestUnitRunner:
         assert record.status == UnitStatus.INVENTORY_UPDATE_FAILED
         assert record.origin_unlock_result is not None and record.origin_unlock_result.passed is False
         assert "Rollback failed: unlock timeout" in record.error_summary
+
+    def test_given_failing_post_check_after_pipeline_migration_when_running_unit_then_rolls_back_pipeline_migrators_in_reverse_order(self) -> None:
+        events: list[str] = []
+        pm1 = _RecordingPipelineMigrator("pm1", events)
+        pm2 = _RecordingPipelineMigrator("pm2", events)
+        inventory = MagicMock()
+        runner = _make_runner(inventory_client=inventory, pipeline_migrators=[pm1, pm2], post_checks=[_StubPostCheck(passed=False, message="drift")])
+
+        record = runner.run(_unit(), _context())
+
+        assert record.status == UnitStatus.POST_CHECK_FAILED
+        assert record.error_summary == "drift"
+        assert events == ["exec:pm1", "exec:pm2", "rollback:pm2:None", "rollback:pm1:None"]
+        assert [r.migrator_name for r in record.pipeline_rollbacks] == ["pm2", "pm1"]
+        inventory.update_progress.assert_not_called()
+
+    def test_given_failing_origin_lock_after_pipeline_migration_when_running_unit_then_rolls_back_pipeline_migrators_without_unlocking_origin(
+        self,
+    ) -> None:
+        events: list[str] = []
+        pm1 = _RecordingPipelineMigrator("pm1", events)
+        origin_lock = MagicMock(spec=OriginLock)
+        origin_lock.name = "bb-lock"
+        origin_lock.lock.return_value = OriginLockResult(unit_name="repo-a", passed=False, lock_name="bb-lock", message="403")
+        inventory = MagicMock()
+        runner = _make_runner(inventory_client=inventory, pipeline_migrators=[pm1], origin_lock=origin_lock)
+
+        record = runner.run(_unit(), _context())
+
+        assert record.status == UnitStatus.ORIGIN_LOCK_FAILED
+        assert record.error_summary == "403"
+        assert events == ["exec:pm1", "rollback:pm1:None"]
+        assert [r.migrator_name for r in record.pipeline_rollbacks] == ["pm1"]
+        assert record.origin_unlock_result is None
+        origin_lock.unlock.assert_not_called()
+        inventory.update_progress.assert_not_called()
+
+    def test_given_inventory_update_failure_after_pipeline_and_lock_when_running_unit_then_unlocks_origin_and_rolls_back_pipeline_migrators(
+        self,
+    ) -> None:
+        events: list[str] = []
+        pm1 = _RecordingPipelineMigrator("pm1", events)
+        pm2 = _RecordingPipelineMigrator("pm2", events)
+        origin_lock = MagicMock(spec=OriginLock)
+        origin_lock.name = "bb-lock"
+        origin_lock.lock.return_value = OriginLockResult(unit_name="repo-a", passed=True, lock_name="bb-lock")
+
+        def _unlock(u: MigrationUnit, ctx: WaveContext) -> OriginLockResult:
+            events.append("unlock:origin")
+            return OriginLockResult(unit_name=u.name, passed=True, lock_name="bb-lock")
+
+        origin_lock.unlock.side_effect = _unlock
+        inventory = MagicMock()
+        inventory.update_progress.side_effect = RuntimeError("sheets down")
+        runner = _make_runner(inventory_client=inventory, pipeline_migrators=[pm1, pm2], origin_lock=origin_lock)
+
+        record = runner.run(_unit(), _context())
+
+        assert record.status == UnitStatus.INVENTORY_UPDATE_FAILED
+        assert record.origin_unlock_result is not None and record.origin_unlock_result.passed is True
+        assert [r.migrator_name for r in record.pipeline_rollbacks] == ["pm2", "pm1"]
+        assert events == ["exec:pm1", "exec:pm2", "unlock:origin", "rollback:pm2:None", "rollback:pm1:None"]
+
+    def test_given_inventory_update_failure_with_failing_unlock_and_failing_pipeline_rollback_when_running_unit_then_appends_both_rollback_errors(
+        self,
+    ) -> None:
+        events: list[str] = []
+        pm1 = _RecordingPipelineMigrator("pm1", events, rollback_passed=False)
+        origin_lock = MagicMock(spec=OriginLock)
+        origin_lock.name = "bb-lock"
+        origin_lock.lock.return_value = OriginLockResult(unit_name="repo-a", passed=True, lock_name="bb-lock")
+        origin_lock.unlock.side_effect = RuntimeError("unlock timeout")
+        inventory = MagicMock()
+        inventory.update_progress.side_effect = RuntimeError("sheets down")
+        runner = _make_runner(inventory_client=inventory, pipeline_migrators=[pm1], origin_lock=origin_lock)
+
+        record = runner.run(_unit(), _context())
+
+        assert record.status == UnitStatus.INVENTORY_UPDATE_FAILED
+        assert "Rollback failed: unlock timeout" in record.error_summary
+        assert "Pipeline rollback failed (pm1)" in record.error_summary

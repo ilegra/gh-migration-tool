@@ -1,4 +1,4 @@
-"""Integration test for FileWaveLoader + WaveRunner + ReportFormatter."""
+"""Integration test for FileWaveLoader + MigrationTool + ReportFormatter."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from gh_migration_tool import (
     GitHubSetup,
     MigrationSettings,
     MigrationStageResult,
+    MigrationTool,
     MigrationUnit,
     Migrator,
     OriginSnapshot,
@@ -26,7 +27,6 @@ from gh_migration_tool import (
     SetupResult,
     UnitStatus,
     WaveContext,
-    WaveRunner,
 )
 
 
@@ -78,7 +78,7 @@ units:
     )
 
     inv_client = MagicMock()
-    runner = WaveRunner(
+    runner = MigrationTool(
         settings=MigrationSettings(),
         pre_checks=[_PassPre()],
         github_setup=_PassSetup(),
@@ -176,7 +176,7 @@ units:
             return CheckResult(self.name, passed, "ok" if passed else out.stderr)
 
     inv_client = MagicMock()
-    runner = WaveRunner(
+    runner = MigrationTool(
         settings=MigrationSettings(),
         pre_checks=[_PassPre()],
         github_setup=_PassSetup(),
@@ -271,7 +271,7 @@ units:
         )
         rsps.add(responses.DELETE, "https://api.bitbucket.org/2.0/repositories/acme-ws/repo-inv-fail-rollback/branch-restrictions/77", status=204)
 
-        runner = WaveRunner(
+        runner = MigrationTool(
             settings=settings,
             pre_checks=[],
             github_setup=_PassSetup(),
@@ -315,7 +315,7 @@ units:
     )
 
     inv_client = MagicMock()
-    runner = WaveRunner(
+    runner = MigrationTool(
         settings=MigrationSettings(), pre_checks=[], github_setup=_PassSetup(), migrator=_PassMigrator(), post_checks=[], inventory_client=inv_client
     )
     report = runner.run(manifest)
@@ -368,7 +368,7 @@ units:
             return PipelineMigrationResult(migrator_name=self.name, passed=False, message="Webhook registration failed")
 
     inv_client = MagicMock()
-    runner = WaveRunner(
+    runner = MigrationTool(
         settings=MigrationSettings(),
         pre_checks=[_PassPre()],
         github_setup=_PassSetup(),

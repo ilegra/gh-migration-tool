@@ -13,12 +13,12 @@ This document outlines key architectural principles, runtime constraints, and te
 The package lives under `src/gh_migration_tool/` and follows a modular, dependency-injected 7-stage wave orchestration architecture:
 
 - `contracts.py`: Pure domain DTOs/dataclasses (`MigrationUnit`, `WaveContext`, `CheckResult`, `WaveReport`, etc.) and pluggable ABC/Protocol interfaces (`PreCheck`, `GitHubSetup`, `Migrator`, `PipelineMigrator`, `PostCheck`, `OriginLock`, `InventoryClient`, `TokenProvider`).
-- `runner.py`: Stateless 7-stage `WaveRunner` orchestrating sequential barriers and parallel unit execution via `ThreadPoolExecutor`.
+- `runner.py`: Per-unit `UnitRunner` (pure migration workflow + rollbacks) and `MigrationTool` (loads wave, executes `UnitRunner` in parallel via `ThreadPoolExecutor`, aggregates `WaveReport`).
 - `engine/`: Core pipeline stages and internal helpers (`loader.py`, `prepare.py`, `git_sync.py`, `inventory.py`, `report.py`, `_concurrency.py`, `_http.py`).
 - `origins/`: Source-platform adapters (e.g., `jenkins/checks.py`, `bitbucket_cloud/lock.py`).
 - `destinations/`: Destination-platform adapters (e.g., `github/auth.py`, `github/setup.py`, `github/checks.py`).
 - `settings.py`: Environment-driven `MigrationSettings` (`pydantic-settings`).
-- `cli.py`: CLI entrypoint (`gh-migration-tool`) wiring dependencies into `WaveRunner`.
+- `cli.py`: CLI entrypoint (`gh-migration-tool`) wiring dependencies into `MigrationTool`.
 
 **Runtime & Toolchain Constraints:**
 
@@ -72,7 +72,7 @@ All test functions and helpers must include type annotations (e.g., `-> None`) s
 
 #### Integration Tests (`tests/integration/`)
 
-- Exercise multi-stage end-to-end orchestration (e.g., YAML manifest loading through `WaveRunner` execution) with controlled local fixtures or mocked external boundaries.
+- Exercise multi-stage end-to-end orchestration (e.g., YAML manifest loading through `MigrationTool` execution) with controlled local fixtures or mocked external boundaries.
 
 ### 5. Logging Guidelines & Standards
 

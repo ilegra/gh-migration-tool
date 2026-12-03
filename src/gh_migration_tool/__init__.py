@@ -26,7 +26,7 @@ from gh_migration_tool.contracts import (
 from gh_migration_tool.destinations.github import GitHubActionsTriggerPostCheck, GitHubApiSetup, GitHubAppTokenProvider, VerifyRepoExistsGitHubSetup
 from gh_migration_tool.engine import FileWaveLoader, GitSyncMigrator, ReportFormatter, SourceDriftPostCheck
 from gh_migration_tool.origins import BitbucketCloudOriginLock, JenkinsJobPreCheck, JenkinsTriggerPostCheck
-from gh_migration_tool.runner import WaveRunner, run_pipeline_rollback_operation
+from gh_migration_tool.runner import MigrationTool, UnitRunner
 from gh_migration_tool.settings import MigrationSettings
 
 __version__ = "0.1.0"
@@ -46,6 +46,7 @@ __all__ = [
     "JenkinsTriggerPostCheck",
     "MigrationSettings",
     "MigrationStageResult",
+    "MigrationTool",
     "MigrationUnit",
     "Migrator",
     "OriginLock",
@@ -60,12 +61,11 @@ __all__ = [
     "SourceDriftPostCheck",
     "TokenProvider",
     "UnitExecutionRecord",
+    "UnitRunner",
     "UnitStatus",
     "VerifyRepoExistsGitHubSetup",
     "WaveContext",
     "WaveLoader",
     "WaveReport",
-    "WaveRunner",
     "__version__",
-    "run_pipeline_rollback_operation",
 ]

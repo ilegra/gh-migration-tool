@@ -11,12 +11,13 @@ from typing import cast
 
 from gh_migration_inventory_manager import Inventory
 
-from gh_migration_tool.contracts import InventoryClient, OriginLock, TokenProvider, UnitStatus, WaveContext
+from gh_migration_tool.contracts import InventoryClient, MigrationUnit, OriginLock, OriginLockResult, TokenProvider, UnitStatus, WaveContext
 from gh_migration_tool.destinations.github import GitHubAppTokenProvider
+from gh_migration_tool.engine._concurrency import run_parallel_by_unit
 from gh_migration_tool.engine.loader import FileWaveLoader
 from gh_migration_tool.engine.report import ReportFormatter
 from gh_migration_tool.origins.bitbucket_cloud import BitbucketCloudOriginLock
-from gh_migration_tool.runner import WaveRunner, run_origin_lock_operation
+from gh_migration_tool.runner import MigrationTool
 from gh_migration_tool.settings import MigrationSettings
 
 logger = logging.getLogger(__name__)
@@ -55,6 +56,17 @@ def _build_origin_lock(provider: str) -> OriginLock | None:
     return None
 
 
+def _unlock_units(origin_lock: OriginLock, units: list[MigrationUnit], context: WaveContext, max_workers: int) -> dict[str, OriginLockResult]:
+    def _run_unit(unit: MigrationUnit) -> OriginLockResult:
+        try:
+            return origin_lock.unlock(unit, context)
+        except Exception as exc:
+            logger.error("OriginLock '%s' unlock failed for unit '%s': %s", origin_lock.name, unit.name, exc)
+            return OriginLockResult(unit_name=unit.name, passed=False, lock_name=origin_lock.name, message=str(exc))
+
+    return run_parallel_by_unit(units, _run_unit, max_workers)
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for executing or unlocking a Migration Wave from a manifest."""
     parser = argparse.ArgumentParser(prog="gh-migration-tool", description="Execute a 7-stage SCM-to-GitHub Migration Wave.")
@@ -87,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         token_provider = _build_token_provider(settings)
         origin_lock = _build_origin_lock(args.origin_lock)
-        runner = WaveRunner(settings=settings, inventory_client=inventory_client, token_provider=token_provider, origin_lock=origin_lock)
+        runner = MigrationTool(settings=settings, inventory_client=inventory_client, token_provider=token_provider, origin_lock=origin_lock)
         report = runner.run(args.manifest)
 
         if args.format == "markdown":
@@ -116,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
 
         context = WaveContext(settings=settings)
         target_units = [u for u in units if u.lock_origin]
-        results = run_origin_lock_operation(origin_lock, target_units, context, operation="unlock", max_workers=settings.max_workers)
+        results = _unlock_units(origin_lock, target_units, context, settings.max_workers)
         has_failures = False
         for unit in target_units:
             res = results[unit.name]

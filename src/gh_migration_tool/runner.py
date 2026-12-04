@@ -72,42 +72,58 @@ class UnitRunner:
         """Execute all migration stages and rollbacks for a single MigrationUnit."""
         record = UnitExecutionRecord(unit=unit, status=UnitStatus.SUCCEEDED)
 
+        logger.info("Unit '%s': starting pre_checks", unit.name)
         record.pre_checks = self._run_pre_checks(unit, context)
         if not all(c.passed for c in record.pre_checks):
             failed_msgs = [c.message for c in record.pre_checks if not c.passed and c.message]
             return self._fail(record, UnitStatus.PRE_CHECK_FAILED, "; ".join(failed_msgs) or "Failed pre-checks.")
+        logger.info("Unit '%s': completed pre_checks", unit.name)
 
+        logger.info("Unit '%s': starting github_setup", unit.name)
         record.setup_result = self._run_github_setup(unit, context)
         if not record.setup_result.passed:
             return self._fail(record, UnitStatus.GITHUB_SETUP_FAILED, record.setup_result.message or "GitHub setup failed.")
+        logger.info("Unit '%s': completed github_setup", unit.name)
 
+        logger.info("Unit '%s': starting migration", unit.name)
         mig_result = self._run_migration(unit, context)
         record.migration_result = mig_result
         if not mig_result.passed:
             return self._fail(record, UnitStatus.MIGRATION_FAILED, "; ".join(mig_result.errors) or "Migration failed.")
+        logger.info("Unit '%s': completed migration", unit.name)
 
+        logger.info("Unit '%s': starting pipeline_migrators", unit.name)
         record.pipeline_migrations = self._run_pipeline_migrators(unit, mig_result, context, write_state)
         if not all(r.passed for r in record.pipeline_migrations):
             failed_msgs = [r.message for r in record.pipeline_migrations if not r.passed and r.message]
             error_summary = self._rollback(record, context, "; ".join(failed_msgs) or "Pipeline migration failed.")
             return self._fail(record, UnitStatus.PIPELINE_MIGRATION_FAILED, error_summary)
+        logger.info("Unit '%s': completed pipeline_migrators", unit.name)
 
+        logger.info("Unit '%s': starting post_checks", unit.name)
         record.post_checks = self._run_post_checks(unit, mig_result, context)
         if not all(c.passed for c in record.post_checks):
             failed_msgs = [c.message for c in record.post_checks if not c.passed and c.message]
             error_summary = self._rollback(record, context, "; ".join(failed_msgs) or "Post-check failed.")
             return self._fail(record, UnitStatus.POST_CHECK_FAILED, error_summary)
+        logger.info("Unit '%s': completed post_checks", unit.name)
 
+        if self.origin_lock is not None and unit.lock_origin:
+            logger.info("Unit '%s': starting origin_lock", unit.name)
         record.origin_lock_result = self._run_origin_lock(unit, context)
         if record.origin_lock_result is not None and not record.origin_lock_result.passed:
             error_summary = self._rollback(record, context, record.origin_lock_result.message or "Origin lock failed.")
             return self._fail(record, UnitStatus.ORIGIN_LOCK_FAILED, error_summary)
+        if record.origin_lock_result is not None:
+            logger.info("Unit '%s': completed origin_lock", unit.name)
 
+        logger.info("Unit '%s': starting inventory_update", unit.name)
         record.inventory_result = self._run_inventory_update(unit)
         if record.inventory_result is None or not record.inventory_result.passed:
             base_err = record.inventory_result.message if record.inventory_result else "Inventory update returned no result."
             error_summary = self._rollback(record, context, base_err)
             return self._fail(record, UnitStatus.INVENTORY_UPDATE_FAILED, error_summary)
+        logger.info("Unit '%s': completed inventory_update", unit.name)
 
         return record
 
@@ -131,6 +147,7 @@ class UnitRunner:
 
     @staticmethod
     def _fail(record: UnitExecutionRecord, status: UnitStatus, error_summary: str) -> UnitExecutionRecord:
+        logger.error("Unit '%s' failed with status %s: %s", record.unit.name, status.value, error_summary)
         record.status = status
         record.error_summary = error_summary
         return record
@@ -276,6 +293,7 @@ class MigrationTool:
         if not isinstance(wavePath, Path):
             raise TypeError("wavePath must be a pathlib.Path instance.")
 
+        logger.info("Loading migration units from '%s'", wavePath)
         units = self.wave_loader.load(wavePath)
         started_at = datetime.now(timezone.utc)
         state_lock = threading.Lock()
@@ -297,4 +315,7 @@ class MigrationTool:
 
         ordered_records: list[UnitExecutionRecord] = [records_by_name[u.name] for u in units]
         finished_at = datetime.now(timezone.utc)
+        succeeded = sum(1 for r in ordered_records if r.status == UnitStatus.SUCCEEDED)
+        failed = len(ordered_records) - succeeded
+        logger.info("Completed Migration Wave: %d total, %d succeeded, %d failed", len(ordered_records), succeeded, failed)
         return build_wave_report(started_at, finished_at, ordered_records)

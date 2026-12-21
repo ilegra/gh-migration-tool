@@ -383,14 +383,14 @@ gh-migration-tool run wave-manifest.yaml --format markdown --report-out migratio
 # Run wave and save JSON report to file
 gh-migration-tool run wave-manifest.yaml --format json --report-out migration-report.json
 
-# Run wave and lock Bitbucket Cloud origin repositories after Post-checks
+# Run wave and lock Bitbucket Cloud origin repositories before Migration (for units with lock_origin: true)
 gh-migration-tool run wave-manifest.yaml --origin-lock bitbucket-cloud
 
-# Roll back / unlock Bitbucket Cloud origin repositories for a wave manifest
+# Roll back / unlock Bitbucket Cloud origin repositories for a wave manifest (for units with lock_origin: true)
 gh-migration-tool unlock wave-manifest.yaml --origin-lock bitbucket-cloud
 ```
 
-> **Note on Origin Lock (Step 5.5) & Rollback:** When enabled via `--origin-lock bitbucket-cloud` (or `MigrationTool(settings=settings, inventory_client=inventory_client, token_provider=token_provider, origin_lock=BitbucketCloudOriginLock())`), Step 5.5 runs **after `PostCheck`** and **before `Inventory Update`**. `BitbucketCloudOriginLock.lock()` adds a global `"push"` branch restriction (`pattern: "*"`) while preserving all original user and group permissions (`ORIGIN_TOKEN` requires `repository:admin` scope), and `BitbucketCloudOriginLock.unlock()` deletes that restriction to restore write access. Individual units can opt out in the Wave Manifest with `lock_origin: false`. If locking fails, the unit is marked `ORIGIN_LOCK_FAILED` and `Inventory Update` is skipped. If `Inventory Update` fails for a unit newly locked in the run, `UnitRunner` automatically invokes `unlock()` to revert the origin repository. You can also unlock a wave manually at any time using `gh-migration-tool unlock <manifest> --origin-lock bitbucket-cloud`.
+> **Note on Origin Lock & Rollback:** Origin locking is **opt-in** per unit (`lock_origin: false` by default). Set `lock_origin: true` on a unit in the Wave Manifest and pass `--origin-lock bitbucket-cloud` (or inject `origin_lock=BitbucketCloudOriginLock()` into `MigrationTool`) to enable it. When enabled, `origin_lock` runs **after `GitHub Setup`** and **before `Migration`**. `BitbucketCloudOriginLock.lock()` adds a global `"push"` branch restriction (`pattern: "*"`) while preserving all original user and group permissions (`ORIGIN_TOKEN` requires `repository:admin` scope), and `BitbucketCloudOriginLock.unlock()` deletes that restriction to restore write access. If locking fails, the unit is marked `ORIGIN_LOCK_FAILED` and `Migration`, `Pipeline Migrators`, `Post-checks`, and `Inventory Update` are skipped. If any downstream stage (`Migration`, `Pipeline Migrators`, `Post-checks`, or `Inventory Update`) fails, `UnitRunner` automatically rolls back completed `Pipeline Migrators` in reverse order and then invokes `unlock()` for units newly locked in the run. You can also unlock a wave manually at any time using `gh-migration-tool unlock <manifest> --origin-lock bitbucket-cloud`.
 
 **Exit codes:**
 - `0`: All Migration Units reached `UnitStatus.SUCCEEDED`.

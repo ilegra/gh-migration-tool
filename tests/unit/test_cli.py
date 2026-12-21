@@ -102,10 +102,14 @@ units:
   - name: repo-a
     origin_url: https://bitbucket.org/ws/repo-a.git
     destination_url: https://github.com/org/repo-a.git
+    lock_origin: true
   - name: repo-opt-out
     origin_url: https://bitbucket.org/ws/repo-opt-out.git
     destination_url: https://github.com/org/repo-opt-out.git
     lock_origin: false
+  - name: repo-default-omitted
+    origin_url: https://bitbucket.org/ws/repo-default-omitted.git
+    destination_url: https://github.com/org/repo-default-omitted.git
 """,
         encoding="utf-8",
     )
@@ -133,9 +137,11 @@ units:
   - name: repo-fail
     origin_url: https://bitbucket.org/ws/repo-fail.git
     destination_url: https://github.com/org/repo-fail.git
+    lock_origin: true
   - name: repo-boom
     origin_url: https://bitbucket.org/ws/repo-boom.git
     destination_url: https://github.com/org/repo-boom.git
+    lock_origin: true
 """,
         encoding="utf-8",
     )

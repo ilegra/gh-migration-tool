@@ -79,6 +79,7 @@ class SetupResult:
     passed: bool
     message: str = ""
     created: bool = False
+    missing_teams: list[str] = field(default_factory=list)
 
 
 @dataclass

@@ -128,6 +128,7 @@ class GitHubApiSetup(GitHubSetup):
             if not ok:
                 return SetupResult(unit_name=unit.name, passed=False, created=created, message=err)
 
+        missing_teams: list[str] = []
         for team_slug, permission in unit.teams.items():
             team_url = f"{api_url}/orgs/{owner}/teams/{team_slug}/repos/{owner}/{repo}"
             try:
@@ -135,14 +136,23 @@ class GitHubApiSetup(GitHubSetup):
             except requests.RequestException as exc:
                 logger.error("Failed to assign team '%s' to '%s/%s': %s", team_slug, owner, repo, exc)
                 return SetupResult(
-                    unit_name=unit.name, passed=False, created=created, message=(f"Failed to assign team '{team_slug}' to '{owner}/{repo}': {exc}")
+                    unit_name=unit.name,
+                    passed=False,
+                    created=created,
+                    message=(f"Failed to assign team '{team_slug}' to '{owner}/{repo}': {exc}"),
+                    missing_teams=missing_teams,
                 )
+            if team_resp.status_code == 404:
+                logger.warning("Skipping missing team '%s' for '%s/%s': team does not exist in GitHub (HTTP 404).", team_slug, owner, repo)
+                missing_teams.append(team_slug)
+                continue
             if team_resp.status_code not in (200, 201, 204):
                 return SetupResult(
                     unit_name=unit.name,
                     passed=False,
                     created=created,
                     message=(f"Failed to assign team '{team_slug}' to '{owner}/{repo}': HTTP {team_resp.status_code}."),
+                    missing_teams=missing_teams,
                 )
 
         if unit.rulesets:
@@ -151,14 +161,23 @@ class GitHubApiSetup(GitHubSetup):
                 for ruleset in unit.rulesets:
                     ok, err = self._reconcile_ruleset(api_url, owner, repo, headers, ruleset, existing_rulesets, timeout=timeout)
                     if not ok:
-                        return SetupResult(unit_name=unit.name, passed=False, created=created, message=err)
+                        return SetupResult(unit_name=unit.name, passed=False, created=created, message=err, missing_teams=missing_teams)
             except requests.RequestException as exc:
                 logger.error("Failed to reconcile rulesets on '%s/%s': %s", owner, repo, exc)
                 return SetupResult(
-                    unit_name=unit.name, passed=False, created=created, message=(f"Failed to reconcile rulesets on '{owner}/{repo}': {exc}")
+                    unit_name=unit.name,
+                    passed=False,
+                    created=created,
+                    message=(f"Failed to reconcile rulesets on '{owner}/{repo}': {exc}"),
+                    missing_teams=missing_teams,
                 )
 
-        return SetupResult(unit_name=unit.name, passed=True, created=created, message=f"GitHub setup completed for '{owner}/{repo}'.")
+        message = (
+            f"GitHub setup completed for '{owner}/{repo}' (missing teams skipped: {', '.join(missing_teams)})."
+            if missing_teams
+            else f"GitHub setup completed for '{owner}/{repo}'."
+        )
+        return SetupResult(unit_name=unit.name, passed=True, created=created, message=message, missing_teams=missing_teams)
 
     def _apply_repository_settings(
         self,

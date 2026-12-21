@@ -5,7 +5,15 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from gh_migration_tool.contracts import MigrationStageResult, MigrationUnit, OriginSnapshot, PipelineMigrationResult, UnitExecutionRecord, UnitStatus
+from gh_migration_tool.contracts import (
+    MigrationStageResult,
+    MigrationUnit,
+    OriginSnapshot,
+    PipelineMigrationResult,
+    SetupResult,
+    UnitExecutionRecord,
+    UnitStatus,
+)
 from gh_migration_tool.engine.report import ReportFormatter, build_wave_report
 
 STARTED = datetime(2026, 11, 15, 10, 0, 0, tzinfo=timezone.utc)
@@ -134,3 +142,65 @@ class TestReportFormatter:
         assert "rollback_data" not in rec["pipeline_rollbacks"][0]
         assert rec["pipeline_rollbacks"][0]["migrator_name"] == "jenkins_scm"
         assert rec["pipeline_rollbacks"][0]["passed"] is True
+
+    def test_given_missing_teams_when_formatting_markdown_then_lists_missing_teams_per_unit(self) -> None:
+        records = [
+            UnitExecutionRecord(
+                unit=_unit("service-a"),
+                status=UnitStatus.SUCCEEDED,
+                setup_result=SetupResult(unit_name="service-a", passed=True, missing_teams=["legacy-team", "old-qa"]),
+            ),
+            UnitExecutionRecord(
+                unit=_unit("service-b"), status=UnitStatus.SUCCEEDED, setup_result=SetupResult(unit_name="service-b", passed=True, missing_teams=[])
+            ),
+        ]
+        report = build_wave_report(started_at=STARTED, finished_at=FINISHED, records=records)
+
+        md = ReportFormatter.to_markdown(report)
+
+        assert "## Missing Teams" in md
+        assert "- **service-a**: `legacy-team`, `old-qa`" in md
+        assert "- **service-b**:" not in md
+
+    def test_given_no_missing_teams_when_formatting_markdown_then_omits_missing_teams_section(self) -> None:
+        records = [UnitExecutionRecord(unit=_unit("service-a"), status=UnitStatus.SUCCEEDED)]
+        report = build_wave_report(started_at=STARTED, finished_at=FINISHED, records=records)
+
+        md = ReportFormatter.to_markdown(report)
+
+        assert "## Missing Teams" not in md
+
+    def test_given_missing_teams_when_formatting_json_then_serializes_missing_teams_array(self) -> None:
+        records = [
+            UnitExecutionRecord(
+                unit=_unit("service-a"),
+                status=UnitStatus.SUCCEEDED,
+                setup_result=SetupResult(unit_name="service-a", passed=True, missing_teams=["legacy-team", "old-qa"]),
+            )
+        ]
+        report = build_wave_report(started_at=STARTED, finished_at=FINISHED, records=records)
+
+        payload = json.loads(ReportFormatter.to_json(report))
+
+        assert payload["records"][0]["setup_result"]["missing_teams"] == ["legacy-team", "old-qa"]
+
+    def test_given_missing_teams_when_formatting_console_then_includes_missing_teams_on_unit_line(self) -> None:
+        records = [
+            UnitExecutionRecord(
+                unit=_unit("service-a"),
+                status=UnitStatus.SUCCEEDED,
+                setup_result=SetupResult(unit_name="service-a", passed=True, missing_teams=["legacy-team", "old-qa"]),
+            ),
+            UnitExecutionRecord(
+                unit=_unit("service-b"),
+                status=UnitStatus.GITHUB_SETUP_FAILED,
+                setup_result=SetupResult(unit_name="service-b", passed=False, missing_teams=["missing-one"]),
+                error_summary="HTTP 403",
+            ),
+        ]
+        report = build_wave_report(started_at=STARTED, finished_at=FINISHED, records=records)
+
+        console = ReportFormatter.to_console(report)
+
+        assert "  [SUCCEEDED] service-a - missing teams: legacy-team, old-qa" in console
+        assert "  [GITHUB_SETUP_FAILED] service-b - missing teams: missing-one; HTTP 403" in console

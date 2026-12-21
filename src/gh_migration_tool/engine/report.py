@@ -41,6 +41,13 @@ class ReportFormatter:
         for rec in report.records:
             err = rec.error_summary.replace("\n", " ").replace("|", "\\|")
             lines.append(f"| {rec.unit.name} | `{rec.status.value}` | {err or '—'} |")
+        units_with_missing_teams = [rec for rec in report.records if rec.setup_result and rec.setup_result.missing_teams]
+        if units_with_missing_teams:
+            lines.extend(["", "## Missing Teams", ""])
+            for rec in units_with_missing_teams:
+                if rec.setup_result is not None:
+                    teams = ", ".join(f"`{team}`" for team in rec.setup_result.missing_teams)
+                    lines.append(f"- **{rec.unit.name}**: {teams}")
         lines.append("")
         return "\n".join(lines)
 
@@ -72,6 +79,11 @@ class ReportFormatter:
                 lines.append(f"  {status.value}: {count}")
         lines.append("-" * 50)
         for rec in report.records:
-            suffix = f" - {rec.error_summary}" if rec.error_summary else ""
+            parts: list[str] = []
+            if rec.setup_result and rec.setup_result.missing_teams:
+                parts.append(f"missing teams: {', '.join(rec.setup_result.missing_teams)}")
+            if rec.error_summary:
+                parts.append(rec.error_summary)
+            suffix = f" - {'; '.join(parts)}" if parts else ""
             lines.append(f"  [{rec.status.value}] {rec.unit.name}{suffix}")
         return "\n".join(lines)

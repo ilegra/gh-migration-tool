@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import MagicMock
 
 import pytest
@@ -110,6 +111,7 @@ class TestGitHubApiSetup:
         assert res.unit_name == "service-a"
         assert res.passed is True
         assert res.created is True
+        assert res.missing_teams == []
         assert "my-org/service-a" in res.message
 
     @responses.activate
@@ -175,6 +177,127 @@ class TestGitHubApiSetup:
         assert res.passed is False
         assert res.created is False
         assert "HTTP 403" in res.message
+
+    @responses.activate
+    def test_given_single_missing_team_404_when_running_github_api_setup_then_skips_team_applies_rulesets_and_logs_warning(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        unit = MigrationUnit(
+            name="service-a",
+            origin_url="https://dev.azure.com/org/p/_git/service-a",
+            destination_url="https://github.com/my-org/service-a.git",
+            teams={"missing-team": "push"},
+            rulesets=[{"name": "protect-main", "enforcement": "active"}],
+        )
+        responses.add(responses.GET, "https://api.github.com/repos/my-org/service-a", json={"name": "service-a"}, status=200)
+        responses.add(responses.PUT, "https://api.github.com/orgs/my-org/teams/missing-team/repos/my-org/service-a", status=404)
+        responses.add(responses.GET, "https://api.github.com/repos/my-org/service-a/rulesets", json=[], status=200)
+        responses.add(responses.POST, "https://api.github.com/repos/my-org/service-a/rulesets", json={"id": 1, "name": "protect-main"}, status=201)
+
+        with caplog.at_level(logging.WARNING, logger="gh_migration_tool.destinations.github.setup"):
+            res = GitHubApiSetup().setup_unit(unit, _context())
+
+        assert res.unit_name == "service-a"
+        assert res.passed is True
+        assert res.created is False
+        assert res.missing_teams == ["missing-team"]
+        assert "missing-team" in res.message
+        assert "my-org/service-a" in res.message
+        assert any(c.request.method == "POST" and c.request.url == "https://api.github.com/repos/my-org/service-a/rulesets" for c in responses.calls)
+        assert any(
+            record.levelno == logging.WARNING and "missing-team" in record.message and "my-org/service-a" in record.message
+            for record in caplog.records
+        )
+
+    @responses.activate
+    def test_given_multiple_missing_teams_404_when_running_github_api_setup_then_records_all_missing_teams_and_passes(self) -> None:
+        unit = MigrationUnit(
+            name="service-a",
+            origin_url="https://dev.azure.com/org/p/_git/service-a",
+            destination_url="https://github.com/my-org/service-a.git",
+            teams={"missing-a": "push", "missing-b": "admin"},
+        )
+        responses.add(responses.GET, "https://api.github.com/repos/my-org/service-a", json={"name": "service-a"}, status=200)
+        responses.add(responses.PUT, "https://api.github.com/orgs/my-org/teams/missing-a/repos/my-org/service-a", status=404)
+        responses.add(responses.PUT, "https://api.github.com/orgs/my-org/teams/missing-b/repos/my-org/service-a", status=404)
+
+        res = GitHubApiSetup().setup_unit(unit, _context())
+
+        assert res.unit_name == "service-a"
+        assert res.passed is True
+        assert res.created is False
+        assert res.missing_teams == ["missing-a", "missing-b"]
+        assert "missing-a, missing-b" in res.message
+
+    @responses.activate
+    def test_given_mixed_valid_and_missing_teams_when_running_github_api_setup_then_assigns_valid_teams_and_records_missing(self) -> None:
+        unit = MigrationUnit(
+            name="service-a",
+            origin_url="https://dev.azure.com/org/p/_git/service-a",
+            destination_url="https://github.com/my-org/service-a.git",
+            teams={"missing-team": "push", "valid-team": "maintain"},
+            rulesets=[{"name": "protect-main", "enforcement": "active"}],
+        )
+        responses.add(responses.GET, "https://api.github.com/repos/my-org/service-a", json={"name": "service-a"}, status=200)
+        responses.add(responses.PUT, "https://api.github.com/orgs/my-org/teams/missing-team/repos/my-org/service-a", status=404)
+        responses.add(responses.PUT, "https://api.github.com/orgs/my-org/teams/valid-team/repos/my-org/service-a", status=204)
+        responses.add(responses.GET, "https://api.github.com/repos/my-org/service-a/rulesets", json=[], status=200)
+        responses.add(responses.POST, "https://api.github.com/repos/my-org/service-a/rulesets", json={"id": 1, "name": "protect-main"}, status=201)
+
+        res = GitHubApiSetup().setup_unit(unit, _context())
+
+        assert res.unit_name == "service-a"
+        assert res.passed is True
+        assert res.created is False
+        assert res.missing_teams == ["missing-team"]
+        put_urls = [c.request.url for c in responses.calls if c.request.method == "PUT"]
+        assert put_urls == [
+            "https://api.github.com/orgs/my-org/teams/missing-team/repos/my-org/service-a",
+            "https://api.github.com/orgs/my-org/teams/valid-team/repos/my-org/service-a",
+        ]
+        assert any(c.request.method == "POST" and c.request.url == "https://api.github.com/repos/my-org/service-a/rulesets" for c in responses.calls)
+
+    @responses.activate
+    def test_given_missing_team_followed_by_http_403_team_when_running_github_api_setup_then_fails_and_preserves_missing_teams(self) -> None:
+        unit = MigrationUnit(
+            name="service-a",
+            origin_url="https://dev.azure.com/org/p/_git/service-a",
+            destination_url="https://github.com/my-org/service-a.git",
+            teams={"missing-team": "push", "forbidden-team": "push"},
+        )
+        responses.add(responses.GET, "https://api.github.com/repos/my-org/service-a", json={"name": "service-a"}, status=200)
+        responses.add(responses.PUT, "https://api.github.com/orgs/my-org/teams/missing-team/repos/my-org/service-a", status=404)
+        responses.add(responses.PUT, "https://api.github.com/orgs/my-org/teams/forbidden-team/repos/my-org/service-a", status=403)
+
+        res = GitHubApiSetup().setup_unit(unit, _context())
+
+        assert res.unit_name == "service-a"
+        assert res.passed is False
+        assert res.created is False
+        assert res.missing_teams == ["missing-team"]
+        assert "HTTP 403" in res.message
+
+    @responses.activate
+    def test_given_missing_team_followed_by_ruleset_failure_when_running_github_api_setup_then_fails_and_preserves_missing_teams(self) -> None:
+        unit = MigrationUnit(
+            name="service-a",
+            origin_url="https://dev.azure.com/org/p/_git/service-a",
+            destination_url="https://github.com/my-org/service-a.git",
+            teams={"missing-team": "push"},
+            rulesets=[{"name": "protect-main", "enforcement": "active"}],
+        )
+        responses.add(responses.GET, "https://api.github.com/repos/my-org/service-a", json={"name": "service-a"}, status=200)
+        responses.add(responses.PUT, "https://api.github.com/orgs/my-org/teams/missing-team/repos/my-org/service-a", status=404)
+        responses.add(responses.GET, "https://api.github.com/repos/my-org/service-a/rulesets", json=[], status=200)
+        responses.add(responses.POST, "https://api.github.com/repos/my-org/service-a/rulesets", status=422)
+
+        res = GitHubApiSetup().setup_unit(unit, _context())
+
+        assert res.unit_name == "service-a"
+        assert res.passed is False
+        assert res.created is False
+        assert res.missing_teams == ["missing-team"]
+        assert "HTTP 422" in res.message
 
     @responses.activate
     def test_given_team_assignment_http_403_when_running_github_api_setup_then_returns_failed(self) -> None:

@@ -794,7 +794,7 @@ resolved_reference = "c5b16d9a70b58601de8c3aeee935d39550d7208f"
 
 [[package]]
 name = "gh-repo-sync"
-version = "1.1.8"
+version = "1.1.11"
 description = "Repository synchronization engine from origin (Azure DevOps, etc.) to destination (GitHub)"
 optional = false
 python-versions = "^3.10"
@@ -812,8 +812,8 @@ urllib3 = "^2.0.7"
 [package.source]
 type = "git"
 url = "https://github.com/ilegra/gh-repo-sync.git"
-reference = "v1.1.8"
-resolved_reference = "b8632494575fa141bed42f4d4a1ffc88a57ecbae"
+reference = "v1.1.11"
+resolved_reference = "0c716ff052911b8f3da03a435f21ca3194b01bba"
 
 [[package]]
 name = "google-api-core"
@@ -2335,4 +2335,4 @@ typing-extensions = {version = ">=4.16", markers = "python_version < \"3.11\""}
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.10,<3.13"
-content-hash = "8f0087ffaf5acb15094f396f23b35c7ab95fe343b8c59fd786e123cfc754cfb2"
+content-hash = "0cb1ddc9dca5eb0de5938bbf40ec893df7c1e2b800bb0a86dcb2a8d681fb0cac"

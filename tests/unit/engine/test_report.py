@@ -72,8 +72,10 @@ class TestReportFormatter:
         assert "# Migration Wave Report" in md
         assert "`SUCCEEDED`: 1" in md
         assert "`MIGRATION_FAILED`: 1" in md
-        assert "| service-a | `SUCCEEDED` | — |" in md
-        assert "| service-b | `MIGRATION_FAILED` | line 1 err \\| detail |" in md
+        assert "| Unit | Status | Missing Teams | Error Summary |" in md
+        assert "| :--- | :--- | :--- | :--- |" in md
+        assert "| service-a | `SUCCEEDED` | — | — |" in md
+        assert "| service-b | `MIGRATION_FAILED` | — | line 1 err \\| detail |" in md
 
     def test_given_wave_report_with_origin_snapshot_when_formatting_json_then_serializes_datetimes_and_enums(self) -> None:
         captured = datetime(2026, 11, 15, 10, 1, 0, tzinfo=timezone.utc)
@@ -143,7 +145,7 @@ class TestReportFormatter:
         assert rec["pipeline_rollbacks"][0]["migrator_name"] == "jenkins_scm"
         assert rec["pipeline_rollbacks"][0]["passed"] is True
 
-    def test_given_missing_teams_when_formatting_markdown_then_lists_missing_teams_per_unit(self) -> None:
+    def test_given_missing_teams_when_formatting_markdown_then_lists_missing_teams_in_table_column(self) -> None:
         records = [
             UnitExecutionRecord(
                 unit=_unit("service-a"),
@@ -158,17 +160,18 @@ class TestReportFormatter:
 
         md = ReportFormatter.to_markdown(report)
 
-        assert "## Missing Teams" in md
-        assert "- **service-a**: `legacy-team`, `old-qa`" in md
-        assert "- **service-b**:" not in md
+        assert "## Missing Teams" not in md
+        assert "| service-a | `SUCCEEDED` | `legacy-team`, `old-qa` | — |" in md
+        assert "| service-b | `SUCCEEDED` | — | — |" in md
 
-    def test_given_no_missing_teams_when_formatting_markdown_then_omits_missing_teams_section(self) -> None:
+    def test_given_no_missing_teams_when_formatting_markdown_then_renders_dash_and_omits_section(self) -> None:
         records = [UnitExecutionRecord(unit=_unit("service-a"), status=UnitStatus.SUCCEEDED)]
         report = build_wave_report(started_at=STARTED, finished_at=FINISHED, records=records)
 
         md = ReportFormatter.to_markdown(report)
 
         assert "## Missing Teams" not in md
+        assert "| service-a | `SUCCEEDED` | — | — |" in md
 
     def test_given_missing_teams_when_formatting_json_then_serializes_missing_teams_array(self) -> None:
         records = [

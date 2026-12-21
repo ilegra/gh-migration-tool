@@ -37,17 +37,13 @@ class ReportFormatter:
         for status in UnitStatus.__members__.values():
             lines.append(f"- `{status.value}`: {report.status_counts.get(status, 0)}")
 
-        lines.extend(["", "## Unit Details", "", "| Unit | Status | Error Summary |", "| :--- | :--- | :--- |"])
+        lines.extend(["", "## Unit Details", "", "| Unit | Status | Missing Teams | Error Summary |", "| :--- | :--- | :--- | :--- |"])
         for rec in report.records:
             err = rec.error_summary.replace("\n", " ").replace("|", "\\|")
-            lines.append(f"| {rec.unit.name} | `{rec.status.value}` | {err or '—'} |")
-        units_with_missing_teams = [rec for rec in report.records if rec.setup_result and rec.setup_result.missing_teams]
-        if units_with_missing_teams:
-            lines.extend(["", "## Missing Teams", ""])
-            for rec in units_with_missing_teams:
-                if rec.setup_result is not None:
-                    teams = ", ".join(f"`{team}`" for team in rec.setup_result.missing_teams)
-                    lines.append(f"- **{rec.unit.name}**: {teams}")
+            missing_teams = (
+                ", ".join(f"`{team}`" for team in rec.setup_result.missing_teams) if rec.setup_result and rec.setup_result.missing_teams else "—"
+            )
+            lines.append(f"| {rec.unit.name} | `{rec.status.value}` | {missing_teams} | {err or '—'} |")
         lines.append("")
         return "\n".join(lines)
 

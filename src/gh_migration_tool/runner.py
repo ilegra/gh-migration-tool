@@ -83,7 +83,10 @@ class UnitRunner:
         record.setup_result = self._run_github_setup(unit, context)
         if not record.setup_result.passed:
             return self._fail(record, UnitStatus.GITHUB_SETUP_FAILED, record.setup_result.message or "GitHub setup failed.")
-        logger.info("Unit '%s': completed github_setup", unit.name)
+        if record.setup_result.missing_teams:
+            logger.info("Unit '%s': completed github_setup (missing teams skipped: %s)", unit.name, ", ".join(record.setup_result.missing_teams))
+        else:
+            logger.info("Unit '%s': completed github_setup", unit.name)
 
         logger.info("Unit '%s': starting migration", unit.name)
         mig_result = self._run_migration(unit, context)

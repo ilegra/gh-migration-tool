@@ -88,18 +88,29 @@ class UnitRunner:
         else:
             logger.info("Unit '%s': completed github_setup", unit.name)
 
+        if self.origin_lock is not None and unit.lock_origin:
+            logger.info("Unit '%s': starting origin_lock", unit.name)
+        record.origin_lock_result = self._run_origin_lock(unit, context)
+        if record.origin_lock_result is not None and not record.origin_lock_result.passed:
+            return self._fail(record, UnitStatus.ORIGIN_LOCK_FAILED, record.origin_lock_result.message or "Origin lock failed.")
+        if record.origin_lock_result is not None:
+            logger.info("Unit '%s': completed origin_lock", unit.name)
+
         logger.info("Unit '%s': starting migration", unit.name)
         mig_result = self._run_migration(unit, context)
         record.migration_result = mig_result
         if not mig_result.passed:
-            return self._fail(record, UnitStatus.MIGRATION_FAILED, "; ".join(mig_result.errors) or "Migration failed.")
+            error_summary = self._rollback(record, context, "; ".join(mig_result.errors) or "Migration failed.", trigger_stage="migration")
+            return self._fail(record, UnitStatus.MIGRATION_FAILED, error_summary)
         logger.info("Unit '%s': completed migration", unit.name)
 
         logger.info("Unit '%s': starting pipeline_migrators", unit.name)
         record.pipeline_migrations = self._run_pipeline_migrators(unit, mig_result, context, write_state)
         if not all(r.passed for r in record.pipeline_migrations):
             failed_msgs = [r.message for r in record.pipeline_migrations if not r.passed and r.message]
-            error_summary = self._rollback(record, context, "; ".join(failed_msgs) or "Pipeline migration failed.")
+            error_summary = self._rollback(
+                record, context, "; ".join(failed_msgs) or "Pipeline migration failed.", trigger_stage="pipeline_migrators"
+            )
             return self._fail(record, UnitStatus.PIPELINE_MIGRATION_FAILED, error_summary)
         logger.info("Unit '%s': completed pipeline_migrators", unit.name)
 
@@ -107,37 +118,22 @@ class UnitRunner:
         record.post_checks = self._run_post_checks(unit, mig_result, context)
         if not all(c.passed for c in record.post_checks):
             failed_msgs = [c.message for c in record.post_checks if not c.passed and c.message]
-            error_summary = self._rollback(record, context, "; ".join(failed_msgs) or "Post-check failed.")
+            error_summary = self._rollback(record, context, "; ".join(failed_msgs) or "Post-check failed.", trigger_stage="post_checks")
             return self._fail(record, UnitStatus.POST_CHECK_FAILED, error_summary)
         logger.info("Unit '%s': completed post_checks", unit.name)
-
-        if self.origin_lock is not None and unit.lock_origin:
-            logger.info("Unit '%s': starting origin_lock", unit.name)
-        record.origin_lock_result = self._run_origin_lock(unit, context)
-        if record.origin_lock_result is not None and not record.origin_lock_result.passed:
-            error_summary = self._rollback(record, context, record.origin_lock_result.message or "Origin lock failed.")
-            return self._fail(record, UnitStatus.ORIGIN_LOCK_FAILED, error_summary)
-        if record.origin_lock_result is not None:
-            logger.info("Unit '%s': completed origin_lock", unit.name)
 
         logger.info("Unit '%s': starting inventory_update", unit.name)
         record.inventory_result = self._run_inventory_update(unit)
         if record.inventory_result is None or not record.inventory_result.passed:
             base_err = record.inventory_result.message if record.inventory_result else "Inventory update returned no result."
-            error_summary = self._rollback(record, context, base_err)
+            error_summary = self._rollback(record, context, base_err, trigger_stage="inventory_update")
             return self._fail(record, UnitStatus.INVENTORY_UPDATE_FAILED, error_summary)
         logger.info("Unit '%s': completed inventory_update", unit.name)
 
         return record
 
-    def _rollback(self, record: UnitExecutionRecord, context: WaveContext, error_summary: str) -> str:
-        lock_res = record.origin_lock_result
-        if lock_res is not None and lock_res.passed and not lock_res.already_in_target_state:
-            unlock_res = self._rollback_origin_lock(record.unit, context)
-            record.origin_unlock_result = unlock_res
-            if unlock_res is not None and not unlock_res.passed:
-                rollback_err = unlock_res.message or "Origin unlock rollback failed."
-                error_summary = f"{error_summary}; Rollback failed: {rollback_err}"
+    def _rollback(self, record: UnitExecutionRecord, context: WaveContext, error_summary: str, *, trigger_stage: str = "unknown") -> str:
+        logger.info("Unit '%s': starting rollback (trigger=%s, reason=%s)", record.unit.name, trigger_stage, error_summary)
 
         if record.pipeline_migrations:
             record.pipeline_rollbacks = self._rollback_pipeline_migrators(record.unit, record.pipeline_migrations, context)
@@ -145,6 +141,17 @@ class UnitRunner:
                 if not rb.passed:
                     rollback_err = rb.message or "Pipeline rollback failed."
                     error_summary = f"{error_summary}; Pipeline rollback failed ({rb.migrator_name}): {rollback_err}"
+
+        lock_res = record.origin_lock_result
+        if lock_res is not None and lock_res.passed:
+            if lock_res.already_in_target_state:
+                logger.info("Unit '%s': skipping origin lock rollback (already in target state)", record.unit.name)
+            else:
+                unlock_res = self._rollback_origin_lock(record.unit, context)
+                record.origin_unlock_result = unlock_res
+                if unlock_res is not None and not unlock_res.passed:
+                    rollback_err = unlock_res.message or "Origin unlock rollback failed."
+                    error_summary = f"{error_summary}; Rollback failed: {rollback_err}"
 
         return error_summary
 
@@ -192,9 +199,12 @@ class UnitRunner:
     def _rollback_pipeline_migrators(
         self, unit: MigrationUnit, completed: Sequence[PipelineMigrationResult], context: WaveContext
     ) -> list[PipelineMigrationResult]:
-        to_revert = [
-            migrator for migrator, res in zip(self.pipeline_migrators, completed, strict=False) if res.passed and not res.already_in_target_state
-        ]
+        to_revert: list[PipelineMigrator] = []
+        for migrator, res in zip(self.pipeline_migrators, completed, strict=False):
+            if res.passed and res.already_in_target_state:
+                logger.info("Unit '%s': skipping pipeline rollback '%s' (already in target state)", unit.name, migrator.name)
+            elif res.passed:
+                to_revert.append(migrator)
         if not to_revert:
             return []
 
@@ -210,6 +220,10 @@ class UnitRunner:
                 logger.error(
                     "Pipeline rollback '%s' failed for unit '%s': %s", rb.migrator_name, unit.name, rb.message or "Pipeline rollback failed."
                 )
+            elif rb.already_in_target_state:
+                logger.info("Unit '%s': pipeline rollback '%s' skipped (already in target state)", unit.name, rb.migrator_name)
+            else:
+                logger.info("Unit '%s': pipeline rollback '%s' succeeded", unit.name, rb.migrator_name)
             rollbacks.append(rb)
         return rollbacks
 
@@ -243,6 +257,10 @@ class UnitRunner:
 
         if not unlock_res.passed:
             logger.error("Origin lock rollback failed for unit '%s': %s", unit.name, unlock_res.message or "Origin unlock rollback failed.")
+        elif unlock_res.already_in_target_state:
+            logger.info("Unit '%s': origin lock rollback skipped (already in target state)", unit.name)
+        else:
+            logger.info("Unit '%s': origin lock rollback succeeded", unit.name)
         return unlock_res
 
     @staticmethod

@@ -67,7 +67,7 @@ Any new commit on a migrated branch or any new branch created on the origin SCM 
 _Avoid_: Out-of-sync, race condition, delta
 
 **Origin Lock**:
-An optional reversible stage (Step 5.5) executed after Post-checks pass and before Inventory Update that locks the origin repository against writes (e.g., via `BitbucketCloudOriginLock` adding a global `"push"` branch restriction) and implements a matching `unlock()` operation to restore the repository to its previous writable state. If locking fails, the unit is marked `ORIGIN_LOCK_FAILED` and Inventory Update is skipped. If Inventory Update fails after a unit was locked during the run, `UnitRunner` automatically calls `unlock()` to roll back the lock.
+An optional, opt-in (`lock_origin: false` by default) reversible stage executed after GitHub Setup and before Migration that locks the origin repository against writes (e.g., via `BitbucketCloudOriginLock` adding a global `"push"` branch restriction) and implements a matching `unlock()` operation to restore the repository to its previous writable state. If locking fails, the unit is marked `ORIGIN_LOCK_FAILED` and downstream stages are skipped. If any downstream stage (`Migration`, `Pipeline Migrators`, `Post-checks`, or `Inventory Update`) fails after a unit was locked during the run, `UnitRunner` automatically rolls back completed `Pipeline Migrators` in reverse order and calls `unlock()` to revert the origin lock.
 _Avoid_: Deletion, archival, teardown, one-way deactivation
 
 **Inventory Update**:

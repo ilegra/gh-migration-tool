@@ -84,9 +84,9 @@ class FileWaveLoader(WaveLoader):
         if visibility not in _VALID_VISIBILITIES:
             raise ValueError(f"Unit '{name}' has invalid visibility '{visibility}'. Expected one of {_VALID_VISIBILITIES}.")
 
-        raw_lock = raw.get("lock_origin", True)
+        raw_lock = raw.get("lock_origin", False)
         if raw_lock is None:
-            lock_origin = True
+            lock_origin = False
         elif isinstance(raw_lock, bool):
             lock_origin = raw_lock
         else:

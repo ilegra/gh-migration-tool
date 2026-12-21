@@ -211,6 +211,7 @@ units:
   - name: repo-lock-ok
     origin_url: https://bitbucket.org/acme-ws/repo-lock-ok.git
     destination_url: https://github.com/acme/repo-lock-ok.git
+    lock_origin: true
   - name: repo-opt-out
     origin_url: https://bitbucket.org/acme-ws/repo-opt-out.git
     destination_url: https://github.com/acme/repo-opt-out.git
@@ -218,9 +219,11 @@ units:
   - name: repo-lock-fail
     origin_url: https://bitbucket.org/acme-ws/repo-lock-fail.git
     destination_url: https://github.com/acme/repo-lock-fail.git
+    lock_origin: true
   - name: repo-inv-fail-rollback
     origin_url: https://bitbucket.org/acme-ws/repo-inv-fail-rollback.git
     destination_url: https://github.com/acme/repo-inv-fail-rollback.git
+    lock_origin: true
 """,
         encoding="utf-8",
     )
@@ -338,6 +341,7 @@ units:
   - name: service-api
     origin_url: https://bitbucket.org/acme-ws/service-api.git
     destination_url: https://github.com/acme/service-api.git
+    lock_origin: true
 """,
         encoding="utf-8",
     )
@@ -399,6 +403,7 @@ units:
   - name: service-api
     origin_url: https://bitbucket.org/acme-ws/service-api.git
     destination_url: https://github.com/acme/service-api.git
+    lock_origin: true
 """,
         encoding="utf-8",
     )

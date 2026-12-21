@@ -182,7 +182,7 @@ units:
         with pytest.raises(ValueError, match="invalid visibility"):
             FileWaveLoader().load(manifest)
 
-    def test_given_lock_origin_in_manifest_when_loading_then_parses_boolean_and_defaults_true(self, tmp_path: Path) -> None:
+    def test_given_lock_origin_in_manifest_when_loading_then_parses_boolean_and_defaults_false(self, tmp_path: Path) -> None:
         manifest = tmp_path / "lock.yaml"
         manifest.write_text(
             """
@@ -190,19 +190,19 @@ units:
   - name: repo-default
     origin_url: https://bitbucket.org/ws/repo-default
     destination_url: https://github.com/org/repo-default.git
-  - name: repo-opt-out
-    origin_url: https://bitbucket.org/ws/repo-opt-out
-    destination_url: https://github.com/org/repo-opt-out.git
-    lock_origin: false
+  - name: repo-opt-in
+    origin_url: https://bitbucket.org/ws/repo-opt-in
+    destination_url: https://github.com/org/repo-opt-in.git
+    lock_origin: true
 """,
             encoding="utf-8",
         )
 
         units = FileWaveLoader().load(manifest)
-        assert units[0].lock_origin is True
-        assert units[1].lock_origin is False
+        assert units[0].lock_origin is False
+        assert units[1].lock_origin is True
 
-    def test_given_null_lock_origin_when_loading_then_defaults_to_true(self, tmp_path: Path) -> None:
+    def test_given_null_lock_origin_when_loading_then_defaults_to_false(self, tmp_path: Path) -> None:
         manifest = tmp_path / "null_lock.yaml"
         manifest.write_text(
             """
@@ -218,7 +218,7 @@ units:
         units = FileWaveLoader().load(manifest)
 
         assert len(units) == 1
-        assert units[0].lock_origin is True
+        assert units[0].lock_origin is False
 
     def test_given_non_boolean_lock_origin_when_loading_then_raises_value_error(self, tmp_path: Path) -> None:
         manifest = tmp_path / "bad_lock.yaml"

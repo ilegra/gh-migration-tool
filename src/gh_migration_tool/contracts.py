@@ -49,7 +49,8 @@ class MigrationUnit:
     rulesets: list[dict[str, Any]] = field(default_factory=list)
     jenkins_job: str | None = None
     github_workflow: str | None = None
-    lock_origin: bool = True
+    lock_origin: bool = False
+    """Opt-in flag to lock the origin repository before Migration (default: False)."""
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -270,7 +271,7 @@ class PostCheck(ABC):
 
 
 class OriginLock(ABC):
-    """Extensible reversible interface for optional Step 5.5 (Origin Lock)."""
+    """Extensible reversible interface for optional pre-migration Origin Lock."""
 
     @property
     @abstractmethod

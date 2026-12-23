@@ -18,7 +18,6 @@ The package lives under `src/gh_migration_tool/` and follows a modular, dependen
 - `origins/`: Source-platform adapters (e.g., `jenkins/checks.py`, `bitbucket_cloud/lock.py`).
 - `destinations/`: Destination-platform adapters (e.g., `github/auth.py`, `github/setup.py`, `github/checks.py`).
 - `settings.py`: Environment-driven `MigrationSettings` (`pydantic-settings`).
-- `cli.py`: CLI entrypoint (`gh-migration-tool`) wiring dependencies into `MigrationTool`.
 
 **Runtime & Toolchain Constraints:**
 
@@ -93,7 +92,7 @@ All test functions and helpers must include type annotations (e.g., `-> None`) s
 - **Rules of Conduct**:
   - **Zero Secret Leakage**: Never log credentials, bearer tokens, passwords, API keys, or private authorization headers.
   - **Parameterized Formatting**: Use parameterized format arguments (`logger.info("Processed %d items", count)`) rather than f-strings to avoid unnecessary string interpolation overhead when log levels are inactive.
-  - **Domain Separation**: Do not pollute pure dataclasses or abstract structural protocols with logging statements. Logging belongs within service orchestrators, stage processors, transport adapters, and CLI dispatchers.
+  - **Domain Separation**: Do not pollute pure dataclasses or abstract structural protocols with logging statements. Logging belongs within service orchestrators, stage processors, and transport adapters.
 
 ### 6. Continuous Integration
 

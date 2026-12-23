@@ -1,6 +1,6 @@
 # GitHub Migration Tool (`gh-migration-tool`)
 
-An extensible Python SDK and CLI for orchestrating 7-stage SCM-to-GitHub **Migration Waves** across enterprise engagements.
+An extensible Python SDK for orchestrating 7-stage SCM-to-GitHub **Migration Waves** across enterprise engagements.
 
 ---
 
@@ -18,7 +18,6 @@ An extensible Python SDK and CLI for orchestrating 7-stage SCM-to-GitHub **Migra
   - [Required Credentials & Integration Setup](#required-credentials--integration-setup)
   - [Environment Variables Reference](#environment-variables-reference)
   - [Wave Manifest Schema & Example](#wave-manifest-schema--example)
-  - [Running Locally via CLI](#running-locally-via-cli)
   - [Running as a GitHub Action](#running-as-a-github-action)
 - [4. Local Development & Contribution Guide](#4-local-development--contribution-guide)
 
@@ -77,7 +76,7 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    Caller["CLI (gh-migration-tool) or Custom Python SDK Script"] --> Loader["WaveLoader / FileWaveLoader"]
+    Caller["Custom Python SDK Script"] --> Loader["WaveLoader / FileWaveLoader"]
     Caller --> Settings["MigrationSettings (.env / Env Vars)"]
     Caller --> InventoryClient["InventoryClient (e.g. gh_migration_inventory_manager.Inventory)"]
     Caller --> TokenProvider["TokenProvider (e.g. GitHubAppTokenProvider)"]
@@ -137,7 +136,7 @@ By implementing the typed interfaces in `gh_migration_tool.contracts`, you reuse
 ### Extension Mechanisms & Concrete Examples
 
 > [!IMPORTANT]
-> **CLI vs. Python SDK**: The `gh-migration-tool run` CLI wires the default stages and builds `Inventory` and `GitHubAppTokenProvider` from `MigrationSettings`. When using the Python SDK, your entrypoint constructs and injects `inventory_client` (required) and `token_provider` alongside any custom stage implementations.
+> **Dependency Injection**: When using the Python SDK, your entrypoint constructs and injects `inventory_client` (required) and `token_provider` alongside any custom stage implementations. `gh-migration-inventory-manager` is **not** installed transitively; install it explicitly if you use `Inventory` or `PipelineInventory`.
 
 All extension contracts live in [gh_migration_tool.contracts](src/gh_migration_tool/contracts.py):
 
@@ -256,10 +255,16 @@ Or add it to a Poetry project:
 poetry add "git+https://github.com/ilegra/gh-migration-tool.git"
 ```
 
-Verify the CLI is installed:
+If you use `gh_migration_inventory_manager.Inventory` or `PipelineInventory` for Stage 6 inventory tracking, install it explicitly in your project (it is no longer a transitive runtime dependency of `gh-migration-tool`):
 
 ```bash
-gh-migration-tool --help
+pip install "git+https://github.com/ilegra/gh-migration-inventory-manager.git@v1.3.36"
+```
+
+Verify the SDK is installed:
+
+```bash
+python -c "import gh_migration_tool; print(gh_migration_tool.__all__)"
 ```
 
 ### Required Credentials & Integration Setup
@@ -319,7 +324,6 @@ cp .env.example .env
 | `MAX_WORKERS` | No | `4` | `MigrationTool` | Max concurrent threads for parallel per-unit execution. |
 | `CI_POLL_INTERVAL_SECONDS` | No | `5.0` | `GitHubActionsTriggerPostCheck` | Interval between CI status polls. |
 | `CI_POLL_TIMEOUT_SECONDS` | No | `300.0` | `GitHubActionsTriggerPostCheck` | Max wait time for CI completion. |
-| `LOG_LEVEL` | No | `"INFO"` | CLI (`gh-migration-tool`) | Standard Python log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
 
 ### Wave Manifest Schema & Example
 
@@ -376,30 +380,7 @@ units:
     visibility: private
 ```
 
-### Running Locally via CLI
-
-```bash
-# Run wave and print console report
-gh-migration-tool run wave-manifest.yaml
-
-# Run wave and save Markdown report to file
-gh-migration-tool run wave-manifest.yaml --format markdown --report-out migration-report.md
-
-# Run wave and save JSON report to file
-gh-migration-tool run wave-manifest.yaml --format json --report-out migration-report.json
-
-# Run wave and lock Bitbucket Cloud origin repositories before Migration (for units with lock_origin: true)
-gh-migration-tool run wave-manifest.yaml --origin-lock bitbucket-cloud
-
-# Roll back / unlock Bitbucket Cloud origin repositories for a wave manifest (for units with lock_origin: true)
-gh-migration-tool unlock wave-manifest.yaml --origin-lock bitbucket-cloud
-```
-
-> **Note on Origin Lock & Rollback:** Origin locking is **opt-in** per unit (`lock_origin: false` by default). Set `lock_origin: true` on a unit in the Wave Manifest and pass `--origin-lock bitbucket-cloud` (or inject `origin_lock=BitbucketCloudOriginLock()` into `MigrationTool`) to enable it. When enabled, `origin_lock` runs **after `GitHub Setup`** and **before `Migration`**. `BitbucketCloudOriginLock.lock()` adds a global `"push"` branch restriction (`pattern: "*"`) while preserving all original user and group permissions (`ORIGIN_TOKEN` requires `repository:admin` scope), and `BitbucketCloudOriginLock.unlock()` deletes that restriction to restore write access. If locking fails, the unit is marked `ORIGIN_LOCK_FAILED` and `Migration`, `Pipeline Migrators`, `Post-checks`, and `Inventory Update` are skipped. If any downstream stage (`Migration`, `Pipeline Migrators`, `Post-checks`, or `Inventory Update`) fails, `UnitRunner` automatically rolls back completed `Pipeline Migrators` in reverse order and then invokes `unlock()` for units newly locked in the run. You can also unlock a wave manually at any time using `gh-migration-tool unlock <manifest> --origin-lock bitbucket-cloud`.
-
-**Exit codes:**
-- `0`: All Migration Units reached `UnitStatus.SUCCEEDED`.
-- `1`: One or more Migration Units failed in any stage.
+> **Note on Origin Lock & Rollback:** Origin locking is **opt-in** per unit (`lock_origin: false` by default). Set `lock_origin: true` on a unit in the Wave Manifest and inject `origin_lock=BitbucketCloudOriginLock()` into `MigrationTool` to enable it. When enabled, `origin_lock` runs **after `GitHub Setup`** and **before `Migration`**. `BitbucketCloudOriginLock.lock()` adds a global `"push"` branch restriction (`pattern: "*"`) while preserving all original user and group permissions (`ORIGIN_TOKEN` requires `repository:admin` scope), and `BitbucketCloudOriginLock.unlock()` deletes that restriction to restore write access. If locking fails, the unit is marked `ORIGIN_LOCK_FAILED` and `Migration`, `Pipeline Migrators`, `Post-checks`, and `Inventory Update` are skipped. If any downstream stage (`Migration`, `Pipeline Migrators`, `Post-checks`, or `Inventory Update`) fails, `UnitRunner` automatically rolls back completed `Pipeline Migrators` in reverse order and then invokes `unlock()` for units newly locked in the run. To unlock a unit manually outside a wave run, call `BitbucketCloudOriginLock().unlock(unit, context)` directly from your SDK script.
 
 ### Running as a GitHub Action
 
@@ -444,10 +425,10 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install gh-migration-tool
+      - name: Install gh-migration-tool and inventory client
         run: |
           python -m pip install --upgrade pip
-          pip install "git+https://github.com/ilegra/gh-migration-tool.git"
+          pip install "git+https://github.com/ilegra/gh-migration-tool.git" "git+https://github.com/ilegra/gh-migration-inventory-manager.git@v1.3.36"
 
       - name: Write Google Service Account Credentials
         env:
@@ -471,10 +452,9 @@ jobs:
           JENKINS_USERNAME: ${{ secrets.JENKINS_USERNAME }}
           JENKINS_TOKEN: ${{ secrets.JENKINS_TOKEN }}
           MAX_WORKERS: ${{ vars.MAX_WORKERS || '4' }}
-          LOG_LEVEL: ${{ vars.LOG_LEVEL || 'INFO' }}
         run: |
           set +e
-          gh-migration-tool run "${{ inputs.manifest_path }}" \
+          python run_wave.py "${{ inputs.manifest_path }}" \
             --format "${{ inputs.report_format }}" \
             --report-out "${{ runner.temp }}/migration-report.out"
           EXIT_CODE=$?

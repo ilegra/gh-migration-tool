@@ -38,7 +38,6 @@ units:
     rulesets:
       - name: protect-main
         enforcement: active
-    jenkins_job: folder/service-a-build
     github_workflow: ci.yml
     metadata:
       owner: team-a
@@ -64,7 +63,6 @@ units:
         assert unit.repository_settings == {"allow_auto_merge": True, "delete_branch_on_merge": True}
         assert unit.teams == {"platform": "push"}
         assert unit.rulesets == [{"name": "protect-main", "enforcement": "active"}]
-        assert unit.jenkins_job == "folder/service-a-build"
         assert unit.github_workflow == "ci.yml"
         assert unit.metadata == {"owner": "team-a"}
 

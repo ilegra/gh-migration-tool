@@ -160,7 +160,7 @@ All extension contracts live in [gh_migration_tool.contracts](src/gh_migration_t
 import sys
 from pathlib import Path
 
-from gh_migration_inventory_manager import Inventory
+from gh_migration_inventory_manager import Inventory, PipelineInventory
 from gh_migration_tool import (
     CheckResult,
     FileWaveLoader,
@@ -198,6 +198,10 @@ def main() -> int:
         spreadsheet_id=settings.google_spreadsheet_id,
         credentials_path=settings.google_credentials_path,
     )
+    pipeline_inventory = PipelineInventory(
+        spreadsheet_id=settings.google_spreadsheet_id,
+        credentials_path=settings.google_credentials_path,
+    )
     token_provider = GitHubAppTokenProvider(
         app_id=settings.github_app_id,
         installation_id=settings.github_app_installation_id,
@@ -211,7 +215,7 @@ def main() -> int:
         inventory_client=inventory_client,
         token_provider=token_provider,
         wave_loader=FileWaveLoader(),  # Optional; defaults to FileWaveLoader()
-        pre_checks=[JenkinsJobPreCheck(), FreezeWindowPreCheck()],
+        pre_checks=[JenkinsJobPreCheck(pipeline_inventory=pipeline_inventory), FreezeWindowPreCheck()],
         post_checks=[SourceDriftPostCheck()],
     )
 
@@ -286,7 +290,7 @@ Stage 6 uses `gh-migration-inventory-manager` to update the migration tracking s
 4. Set `GOOGLE_CREDENTIALS_PATH` to the path of the downloaded Service Account JSON key file (if omitted, `gh-migration-inventory-manager` falls back to Google Application Default Credentials).
 
 #### D. Jenkins CI Setup (Optional)
-Required only if your units specify `jenkins_job` and you use `JenkinsJobPreCheck` or `JenkinsTriggerPostCheck`:
+Required only if you use `JenkinsJobPreCheck` (discovers all `platform == "jenkins"` jobs for each unit from `PipelineInventory` and verifies they exist and are not running) or `JenkinsTriggerPostCheck`:
 - `JENKINS_URL`, `JENKINS_USERNAME`, `JENKINS_TOKEN`.
 
 ### Environment Variables Reference
@@ -323,7 +327,7 @@ A Wave Manifest can be `.yaml`, `.yml`, or `.json` (either a top-level list of u
 
 **`MigrationUnit` fields:**
 - **Required**: `name`, `origin_url`, `destination_url`
-- **Optional**: `project`, `atomic_group`, `origin_provider`, `branch_mapping` (`dict[str, str]`), `origin_exclusive_paths` (`list[str]`), `destination_exclusive_paths` (`list[str]`), `visibility` (`"private"` | `"internal"` | `"public"`, default `"private"`), `repository_settings` (`dict[str, Any]`, e.g. `{"allow_auto_merge": true}` applied via `PATCH /repos/{owner}/{repo}`), `teams` (`dict[str, str]`, e.g. `{"platform-eng": "maintain"}`), `rulesets` (`list[dict]`), `jenkins_job`, `github_workflow`, `metadata` (`dict[str, Any]`).
+- **Optional**: `project`, `atomic_group`, `origin_provider`, `branch_mapping` (`dict[str, str]`), `origin_exclusive_paths` (`list[str]`), `destination_exclusive_paths` (`list[str]`), `visibility` (`"private"` | `"internal"` | `"public"`, default `"private"`), `repository_settings` (`dict[str, Any]`, e.g. `{"allow_auto_merge": true}` applied via `PATCH /repos/{owner}/{repo}`), `teams` (`dict[str, str]`, e.g. `{"platform-eng": "maintain"}`), `rulesets` (`list[dict]`), `github_workflow`, `metadata` (`dict[str, Any]`).
 
 Example `wave-manifest.yaml`:
 
@@ -361,7 +365,6 @@ units:
           - type: pull_request
             parameters:
               required_approving_review_count: 1
-    jenkins_job: folder/payments-api-build
     github_workflow: ci.yml
 
   - name: payments-worker

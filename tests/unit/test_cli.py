@@ -51,6 +51,7 @@ def test_given_all_succeeded_wave_when_running_cli_with_json_out_then_writes_rep
 
     with (
         patch("gh_migration_tool.cli.Inventory", return_value=mock_inventory),
+        patch("gh_migration_tool.cli.PipelineInventory", return_value=MagicMock()),
         patch("gh_migration_tool.cli.MigrationTool", return_value=mock_runner),
     ):
         exit_code = main(["run", str(manifest), "--format", "json", "--report-out", str(out_file)])
@@ -68,7 +69,11 @@ def test_given_failed_unit_in_wave_when_running_cli_then_returns_1(tmp_path: Pat
     mock_runner = MagicMock()
     mock_runner.run.return_value = _report(UnitStatus.MIGRATION_FAILED)
 
-    with patch("gh_migration_tool.cli.Inventory", return_value=MagicMock()), patch("gh_migration_tool.cli.MigrationTool", return_value=mock_runner):
+    with (
+        patch("gh_migration_tool.cli.Inventory", return_value=MagicMock()),
+        patch("gh_migration_tool.cli.PipelineInventory", return_value=MagicMock()),
+        patch("gh_migration_tool.cli.MigrationTool", return_value=mock_runner),
+    ):
         exit_code = main(["run", str(manifest), "--format", "markdown"])
 
     assert exit_code == 1
@@ -80,7 +85,11 @@ def test_given_skipped_unit_in_wave_when_running_cli_then_returns_0(tmp_path: Pa
     mock_runner = MagicMock()
     mock_runner.run.return_value = _report(UnitStatus.SKIPPED)
 
-    with patch("gh_migration_tool.cli.Inventory", return_value=MagicMock()), patch("gh_migration_tool.cli.MigrationTool", return_value=mock_runner):
+    with (
+        patch("gh_migration_tool.cli.Inventory", return_value=MagicMock()),
+        patch("gh_migration_tool.cli.PipelineInventory", return_value=MagicMock()),
+        patch("gh_migration_tool.cli.MigrationTool", return_value=mock_runner),
+    ):
         exit_code = main(["run", str(manifest)])
 
     assert exit_code == 0
@@ -94,6 +103,7 @@ def test_given_origin_lock_flag_when_running_cli_then_wires_bitbucket_origin_loc
 
     with (
         patch("gh_migration_tool.cli.Inventory", return_value=MagicMock()),
+        patch("gh_migration_tool.cli.PipelineInventory", return_value=MagicMock()),
         patch("gh_migration_tool.cli.MigrationTool", return_value=mock_runner) as runner_cls,
     ):
         exit_code = main(["run", str(manifest), "--origin-lock", "bitbucket-cloud"])
@@ -181,18 +191,24 @@ def test_given_configured_spreadsheet_id_when_running_cli_then_injects_inventory
     monkeypatch.setenv("GOOGLE_SPREADSHEET_ID", "sheet-123")
     monkeypatch.setenv("GOOGLE_CREDENTIALS_PATH", "/path/to/creds.json")
     mock_inventory = MagicMock()
+    mock_pipeline_inventory = MagicMock()
     mock_runner = MagicMock()
     mock_runner.run.return_value = _report(UnitStatus.SUCCEEDED)
 
     with (
         patch("gh_migration_tool.cli.Inventory", return_value=mock_inventory) as inventory_cls,
+        patch("gh_migration_tool.cli.PipelineInventory", return_value=mock_pipeline_inventory) as pipeline_inventory_cls,
         patch("gh_migration_tool.cli.MigrationTool", return_value=mock_runner) as runner_cls,
     ):
         exit_code = main(["run", str(manifest)])
 
     assert exit_code == 0
     inventory_cls.assert_called_once_with(spreadsheet_id="sheet-123", credentials_path="/path/to/creds.json")
+    pipeline_inventory_cls.assert_called_once_with(spreadsheet_id="sheet-123", credentials_path="/path/to/creds.json", use_cache=True)
     assert runner_cls.call_args.kwargs["inventory_client"] is mock_inventory
+    pre_checks = runner_cls.call_args.kwargs["pre_checks"]
+    assert len(pre_checks) == 1
+    assert pre_checks[0].name == "jenkins_job_pre_check"
 
 
 def test_given_missing_spreadsheet_id_when_running_cli_then_returns_1_without_running_wave(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -222,6 +238,7 @@ def test_given_configured_github_app_when_running_cli_then_injects_token_provide
 
     with (
         patch("gh_migration_tool.cli.Inventory", return_value=MagicMock()),
+        patch("gh_migration_tool.cli.PipelineInventory", return_value=MagicMock()),
         patch("gh_migration_tool.cli.GitHubAppTokenProvider", return_value=mock_token_provider) as provider_cls,
         patch("gh_migration_tool.cli.MigrationTool", return_value=mock_runner) as runner_cls,
     ):
@@ -245,6 +262,7 @@ def test_given_unconfigured_github_app_when_running_cli_then_passes_none_token_p
 
     with (
         patch("gh_migration_tool.cli.Inventory", return_value=MagicMock()),
+        patch("gh_migration_tool.cli.PipelineInventory", return_value=MagicMock()),
         patch("gh_migration_tool.cli.GitHubAppTokenProvider") as provider_cls,
         patch("gh_migration_tool.cli.MigrationTool", return_value=mock_runner) as runner_cls,
     ):
@@ -269,6 +287,7 @@ def test_given_github_app_ids_without_private_key_when_running_cli_then_passes_n
 
     with (
         patch("gh_migration_tool.cli.Inventory", return_value=MagicMock()),
+        patch("gh_migration_tool.cli.PipelineInventory", return_value=MagicMock()),
         patch("gh_migration_tool.cli.GitHubAppTokenProvider") as provider_cls,
         patch("gh_migration_tool.cli.MigrationTool", return_value=mock_runner) as runner_cls,
     ):

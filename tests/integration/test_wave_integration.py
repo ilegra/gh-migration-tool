@@ -5,11 +5,10 @@ from __future__ import annotations
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import responses
-from gh_migration_inventory_manager import MigrationStatus
+from gh_migration_inventory_manager import Inventory, InventoryRecord, MigrationStatus, Row, RowConverter
 
 from gh_migration_tool import (
     BitbucketCloudOriginLock,
@@ -467,6 +466,32 @@ units:
     assert report.records[0].pipeline_rollbacks[0].passed is True
 
 
+class _SeededSpreadsheet:
+    """Minimal in-memory spreadsheet double for Inventory integration testing."""
+
+    def __init__(self, records: list[InventoryRecord]) -> None:
+        self._rows: list[Row] = [RowConverter.from_inventory_record(rec, row_index=idx) for idx, rec in enumerate(records, start=2)]
+
+    def validate(self) -> None:
+        return None
+
+    def find_by(self, field_name: str, value: str) -> list[Row]:
+        target = value.strip().lower()
+        return [row for row in self._rows if str(row.data.get(field_name, "")).strip().lower() == target]
+
+    def update_row(self, row: Row) -> Row:
+        for idx, existing in enumerate(self._rows):
+            if existing.row_index == row.row_index:
+                self._rows[idx] = row
+                return row
+        raise ValueError(f"Row {row.row_index} not found")
+
+    def add(self, row: Row) -> Row:
+        row.row_index = len(self._rows) + 2
+        self._rows.append(row)
+        return row
+
+
 def test_given_wave_with_already_migrated_and_pending_units_when_running_wave_then_skips_migrated_without_downstream_calls(tmp_path: Path) -> None:
     manifest = tmp_path / "wave_skip_migrated.yaml"
     manifest.write_text(
@@ -532,14 +557,13 @@ units:
             post_calls.append(unit.name)
             return CheckResult(self.name, True, "ok")
 
-    inv_client = MagicMock()
-
-    def _get_repository(*, repository_name: str, project: str | None = None) -> SimpleNamespace:
-        if repository_name == "already-migrated":
-            return SimpleNamespace(migration_status=MigrationStatus.MIGRATED)
-        return SimpleNamespace(migration_status=MigrationStatus.WAITTING)
-
-    inv_client.get_repository.side_effect = _get_repository
+    seeded_sheet = _SeededSpreadsheet(
+        [
+            InventoryRecord(name="already-migrated", project="proj", migration_status=MigrationStatus.MIGRATED),
+            InventoryRecord(name="pending-repo", project="proj", migration_status=MigrationStatus.WAITTING),
+        ]
+    )
+    inv_client = Inventory(spreadsheet=seeded_sheet)
 
     runner = MigrationTool(
         settings=MigrationSettings(),
@@ -553,7 +577,9 @@ units:
 
     report = runner.run(manifest)
     by_name = {r.unit.name: r for r in report.records}
-    rendered = ReportFormatter.to_markdown(report)
+    markdown = ReportFormatter.to_markdown(report)
+    console = ReportFormatter.to_console(report)
+    skip_msg = "Skipped: already at inventory status 'migrated'."
 
     assert report.status_counts[UnitStatus.SKIPPED] == 1
     assert report.status_counts[UnitStatus.SUCCEEDED] == 1
@@ -564,6 +590,17 @@ units:
     assert lock_calls == ["pending-repo"]
     assert migrate_calls == ["pending-repo"]
     assert post_calls == ["pending-repo"]
-    inv_client.update_progress.assert_called_once_with(repository_name="pending-repo", status="migrated", project="proj")
-    assert "`SKIPPED`: 1" in rendered
-    assert "already-migrated" in rendered
+
+    migrated_rec = inv_client.get_repository("already-migrated", project="proj")
+    pending_rec = inv_client.get_repository("pending-repo", project="proj")
+    assert migrated_rec is not None and migrated_rec.migration_status == MigrationStatus.MIGRATED
+    assert pending_rec is not None and pending_rec.migration_status == MigrationStatus.MIGRATED
+
+    assert "`SKIPPED`: 1" in markdown
+    assert "`SUCCEEDED`: 1" in markdown
+    assert f"| already-migrated | `SKIPPED` | — | {skip_msg} |" in markdown
+    assert "| pending-repo | `SUCCEEDED` | — | — |" in markdown
+    assert "  SKIPPED: 1" in console
+    assert "  SUCCEEDED: 1" in console
+    assert f"  [SKIPPED] already-migrated - {skip_msg}" in console
+    assert "  [SUCCEEDED] pending-repo" in console

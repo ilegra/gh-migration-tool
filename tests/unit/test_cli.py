@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -28,7 +28,7 @@ units:
 
 
 def _report(status: UnitStatus) -> WaveReport:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     unit = MigrationUnit(name="repo-a", origin_url="https://dev.azure.com/org/p/_git/repo-a", destination_url="https://github.com/org/repo-a.git")
     return WaveReport(
         started_at=now,

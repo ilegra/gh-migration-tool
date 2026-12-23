@@ -7,7 +7,7 @@ authors = [
 ]
 readme = "README.md"
 license = "Apache-2.0"
-requires-python = ">=3.10,<3.13"
+requires-python = ">=3.11,<3.13"
 dependencies = [
     "pydantic>=2.14.4",
     "pydantic-settings>=2.1.0",
@@ -16,7 +16,7 @@ dependencies = [
     "requests>=2.31.0",
     "urllib3>=2.8.1",
     "gh-repo-sync @ git+https://github.com/ilegra/gh-repo-sync.git@v1.1.11",
-    "gh-migration-inventory-manager @ git+https://github.com/ilegra/gh-migration-inventory-manager.git@v1.3.22",
+    "gh-migration-inventory-manager @ git+https://github.com/ilegra/gh-migration-inventory-manager.git@v1.3.36",
 ]
 
 [project.scripts]
@@ -44,7 +44,7 @@ build-backend = "poetry.core.masonry.api"
 
 [tool.ruff]
 line-length = 150
-target-version = "py310"
+target-version = "py311"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
@@ -63,7 +63,7 @@ indent-style = "space"
 skip-magic-trailing-comma = true
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 mypy_path = "src"
 explicit_package_bases = true
 strict = true

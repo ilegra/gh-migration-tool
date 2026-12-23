@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -52,7 +52,7 @@ class _PassMigrator(Migrator):
         return MigrationStageResult(
             unit_name=unit.name,
             passed=True,
-            origin_snapshot=OriginSnapshot(datetime.now(timezone.utc), {"main": "abc"}),
+            origin_snapshot=OriginSnapshot(datetime.now(UTC), {"main": "abc"}),
             evaluated_branches=["main"],
             updated_branches=["main"],
         )
@@ -144,7 +144,7 @@ units:
             return MigrationStageResult(
                 unit_name=unit.name,
                 passed=True,
-                origin_snapshot=OriginSnapshot(datetime.now(timezone.utc), {"main": "abc"}),
+                origin_snapshot=OriginSnapshot(datetime.now(UTC), {"main": "abc"}),
                 evaluated_branches=["main"],
                 updated_branches=["main"],
             )
@@ -546,7 +546,7 @@ units:
     class _TrackingMigrator(Migrator):
         def migrate(self, unit: MigrationUnit, context: WaveContext) -> MigrationStageResult:
             migrate_calls.append(unit.name)
-            return MigrationStageResult(unit_name=unit.name, passed=True, origin_snapshot=OriginSnapshot(datetime.now(timezone.utc), {"main": "abc"}))
+            return MigrationStageResult(unit_name=unit.name, passed=True, origin_snapshot=OriginSnapshot(datetime.now(UTC), {"main": "abc"}))
 
     class _TrackingPost(PostCheck):
         @property

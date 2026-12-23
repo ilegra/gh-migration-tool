@@ -22,7 +22,7 @@ The package lives under `src/gh_migration_tool/` and follows a modular, dependen
 
 **Runtime & Toolchain Constraints:**
 
-- **Python Compatibility**: `>=3.10,<3.13` with `py310` target (`from __future__ import annotations`). Do not introduce Python 3.11+ or 3.12+-only syntax or stdlib APIs.
+- **Python Compatibility**: `>=3.11,<3.13` with `py311` target (`from __future__ import annotations`). Do not introduce Python 3.12+-only syntax or stdlib APIs.
 - **Dependency & Execution Manager**: **Poetry** (`poetry run ...`, `pyproject.toml`, `poetry.lock`).
 - **Concurrency & HTTP**: Synchronous execution using `ThreadPoolExecutor` (`engine/_concurrency.py`) and `requests.Session` with explicit timeouts/retries (`engine/_http.py`). Do not introduce `asyncio` or async HTTP clients.
 - **Quality Gates**: `ruff check`, `ruff format --check`, `mypy` (`strict = true` on both `src` and `tests`), `bandit -r src`, and `pytest` (`tests/unit`, `tests/integration`).

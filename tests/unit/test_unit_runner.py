@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
@@ -87,10 +87,7 @@ class _StubMigrator(Migrator):
 
     def migrate(self, unit: MigrationUnit, context: WaveContext) -> MigrationStageResult:
         return MigrationStageResult(
-            unit_name=unit.name,
-            passed=self._passed,
-            origin_snapshot=OriginSnapshot(datetime.now(timezone.utc), {"main": "s1"}),
-            errors=list(self._errors),
+            unit_name=unit.name, passed=self._passed, origin_snapshot=OriginSnapshot(datetime.now(UTC), {"main": "s1"}), errors=list(self._errors)
         )
 
 
@@ -381,7 +378,7 @@ class TestUnitRunner:
         origin_lock.lock.return_value = OriginLockResult(unit_name="repo-a", passed=True, lock_name="bb-lock")
         migrator = MagicMock(spec=Migrator)
         migrator.migrate.return_value = MigrationStageResult(
-            unit_name="repo-a", passed=True, origin_snapshot=OriginSnapshot(datetime.now(timezone.utc), {"main": "s1"})
+            unit_name="repo-a", passed=True, origin_snapshot=OriginSnapshot(datetime.now(UTC), {"main": "s1"})
         )
         pm1 = MagicMock(spec=PipelineMigrator)
         pm1.name = "pm1"

@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 RepoVisibility = Literal["private", "internal", "public"]
 
 
-class UnitStatus(str, Enum):
+class UnitStatus(StrEnum):
     """Canonical terminal statuses for a Migration Unit in a Migration Wave."""
 
     SUCCEEDED = "SUCCEEDED"

@@ -1,7 +1,7 @@
 [project]
 name = "gh-migration-tool"
 version = "0.1.39"
-description = "Extensible Python SDK and CLI for orchestrating 7-stage SCM-to-GitHub repository migrations"
+description = "Extensible Python SDK for orchestrating 7-stage SCM-to-GitHub repository migrations"
 authors = [
     { name = "ilegra" }
 ]
@@ -16,16 +16,13 @@ dependencies = [
     "requests>=2.31.0",
     "urllib3>=2.8.1",
     "gh-repo-sync @ git+https://github.com/ilegra/gh-repo-sync.git@v1.1.11",
-    "gh-migration-inventory-manager @ git+https://github.com/ilegra/gh-migration-inventory-manager.git@v1.3.36",
 ]
-
-[project.scripts]
-gh-migration-tool = "gh_migration_tool.cli:main"
 
 [tool.poetry]
 packages = [{ include = "gh_migration_tool", from = "src" }]
 
 [tool.poetry.group.dev.dependencies]
+gh-migration-inventory-manager = { git = "https://github.com/ilegra/gh-migration-inventory-manager.git", tag = "v1.3.36" }
 pytest = ">=8.0.0,<10.0.0"
 pytest-cov = ">=6.0.0,<8.0.0"
 pytest-mock = "^3.12.0"

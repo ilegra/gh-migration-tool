@@ -37,7 +37,7 @@ Repository migrations at scale rarely fail because of `git push`—they fail bec
 3. **Snapshot-Based Source Drift Detection over Commit SHA Parity** ([ADR-0003](docs/adr/0003-snapshot-based-source-drift-detection.md)):
    Because `gh-repo-sync` filters `origin_exclusive_paths`, protects `destination_exclusive_paths` (such as `.github/`), and appends `[skip actions]` to commit messages, destination GitHub commit SHAs intentionally diverge from origin SHAs. Instead of comparing origin vs. destination SHAs, `GitSyncMigrator` captures an in-memory `OriginSnapshot` (branch names and tip SHAs) immediately before syncing, and `SourceDriftPostCheck` verifies that no origin branch advanced or was newly created while migration was in flight.
 4. **Strict External Dependency Boundaries** ([ADR-0004](docs/adr/0004-strict-external-dependency-boundaries.md)):
-   `gh-migration-tool` integrates with [`gh-repo-sync`](https://github.com/ilegra/gh-repo-sync) (`v1.1.11`) for repository synchronization and [`gh-migration-inventory-manager`](https://github.com/ilegra/gh-migration-inventory-manager) (`v1.3.22`) for Google Sheets inventory tracking strictly through their public domain entrypoints (`SyncConfig`/`SyncManager` and `Inventory.update_progress`).
+   `gh-migration-tool` integrates with [`gh-repo-sync`](https://github.com/ilegra/gh-repo-sync) (`v1.1.11`) for repository synchronization and [`gh-migration-inventory-manager`](https://github.com/ilegra/gh-migration-inventory-manager) (`v1.3.36`) for Google Sheets inventory tracking strictly through their public domain entrypoints (`SyncConfig`/`SyncManager` and `Inventory.update_progress`).
 
 For canonical domain terminology (`Migration Unit`, `Migration Wave`, `Wave Manifest`, `Candidate`, `Atomic Group`, `Origin Snapshot`, `Source Drift`), see [GLOSSARY.md](GLOSSARY.md).
 
@@ -237,7 +237,7 @@ python run_custom_wave.py wave-manifest.yaml
 ### Local Installation
 
 **Prerequisites:**
-- Python `>=3.10,<3.13`
+- Python `>=3.11,<3.13`
 - `git` CLI installed and available in `PATH`
 
 Install directly from GitHub with `pip`:
@@ -436,10 +436,10 @@ jobs:
       - name: Checkout Wave Manifests
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.10
+      - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: "3.11"
 
       - name: Install gh-migration-tool
         run: |
@@ -499,7 +499,7 @@ Follow these steps to set up a local development environment and contribute chan
 
 ### Step 1: Prerequisites
 Ensure you have:
-- Python `3.10`, `3.11`, or `3.12` (`requires-python = ">=3.10,<3.13"`)
+- Python `3.11` or `3.12` (`requires-python = ">=3.11,<3.13"`)
 - [Poetry](https://python-poetry.org/docs/#installation) (`>=2.0.0`)
 - `git`
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
@@ -76,10 +76,7 @@ class _StubMigrator(Migrator):
     def migrate(self, unit: MigrationUnit, context: WaveContext) -> MigrationStageResult:
         ok = unit.name not in self._failing
         return MigrationStageResult(
-            unit_name=unit.name,
-            passed=ok,
-            origin_snapshot=OriginSnapshot(datetime.now(timezone.utc), {"main": "s1"}),
-            errors=[] if ok else ["sync error"],
+            unit_name=unit.name, passed=ok, origin_snapshot=OriginSnapshot(datetime.now(UTC), {"main": "s1"}), errors=[] if ok else ["sync error"]
         )
 
 

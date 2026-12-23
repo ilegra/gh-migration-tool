@@ -9,7 +9,7 @@ import subprocess  # nosec B404
 import tempfile
 import urllib.parse
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from src.config import SyncConfig
@@ -91,7 +91,7 @@ class GitSyncMigrator(Migrator):
             branch_heads = capture_origin_branch_heads(
                 unit.origin_url, context.settings.origin_token, context.settings.origin_username, unit.origin_provider
             )
-            snapshot = OriginSnapshot(captured_at=datetime.now(timezone.utc), branch_heads=branch_heads)
+            snapshot = OriginSnapshot(captured_at=datetime.now(UTC), branch_heads=branch_heads)
         except Exception as exc:
             logger.error("Failed to capture origin snapshot for '%s': %s", unit.name, exc)
             return MigrationStageResult(unit_name=unit.name, passed=False, errors=[f"Origin snapshot failed: {exc}"])

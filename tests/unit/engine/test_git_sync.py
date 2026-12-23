@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -38,7 +38,7 @@ def _drift_unit() -> MigrationUnit:
 
 
 def _mig_result(branch_heads: dict[str, str] | None = None, with_snapshot: bool = True) -> MigrationStageResult:
-    snapshot = OriginSnapshot(captured_at=datetime.now(timezone.utc), branch_heads=branch_heads or {"main": "sha1"}) if with_snapshot else None
+    snapshot = OriginSnapshot(captured_at=datetime.now(UTC), branch_heads=branch_heads or {"main": "sha1"}) if with_snapshot else None
     return MigrationStageResult(unit_name="service-a", passed=True, origin_snapshot=snapshot)
 
 

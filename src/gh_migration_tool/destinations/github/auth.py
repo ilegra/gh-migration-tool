@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import jwt
@@ -95,7 +95,7 @@ class GitHubAppTokenProvider:
             expires_at_raw = data.get("expires_at")
             if isinstance(expires_at_raw, str) and expires_at_raw:
                 dt = datetime.fromisoformat(expires_at_raw.replace("Z", "+00:00"))
-                self._expires_at_epoch = dt.astimezone(timezone.utc).timestamp()
+                self._expires_at_epoch = dt.astimezone(UTC).timestamp()
             else:
                 self._expires_at_epoch = now + 3600
 

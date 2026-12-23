@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable, Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -348,7 +348,7 @@ class MigrationTool:
 
         logger.info("Loading migration units from '%s'", wavePath)
         units = self.wave_loader.load(wavePath)
-        started_at = datetime.now(timezone.utc)
+        started_at = datetime.now(UTC)
         state_lock = threading.Lock()
         pipeline_state: dict[tuple[str, str], Any] = {}
 
@@ -367,7 +367,7 @@ class MigrationTool:
         records_by_name = run_parallel_by_unit(units, lambda unit: self._unit_runner.run(unit, context, _write_pipeline_state), max_workers)
 
         ordered_records: list[UnitExecutionRecord] = [records_by_name[u.name] for u in units]
-        finished_at = datetime.now(timezone.utc)
+        finished_at = datetime.now(UTC)
         succeeded = sum(1 for r in ordered_records if r.status == UnitStatus.SUCCEEDED)
         skipped = sum(1 for r in ordered_records if r.status == UnitStatus.SKIPPED)
         failed = len(ordered_records) - succeeded - skipped

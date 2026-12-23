@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 import pytest
@@ -37,7 +37,7 @@ def _context(jenkins_url: str = "https://jenkins.example.com", poll_timeout: flo
 
 def _mig_result() -> MigrationStageResult:
     return MigrationStageResult(
-        unit_name="service-a", passed=True, origin_snapshot=OriginSnapshot(captured_at=datetime.now(timezone.utc), branch_heads={"main": "sha1"})
+        unit_name="service-a", passed=True, origin_snapshot=OriginSnapshot(captured_at=datetime.now(UTC), branch_heads={"main": "sha1"})
     )
 
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from gh_migration_tool.contracts import (
     InventoryUpdateResult,
@@ -17,8 +17,8 @@ from gh_migration_tool.contracts import (
 )
 from gh_migration_tool.engine.report import ReportFormatter, build_wave_report
 
-STARTED = datetime(2026, 11, 15, 10, 0, 0, tzinfo=timezone.utc)
-FINISHED = datetime(2026, 11, 15, 10, 5, 0, tzinfo=timezone.utc)
+STARTED = datetime(2026, 11, 15, 10, 0, 0, tzinfo=UTC)
+FINISHED = datetime(2026, 11, 15, 10, 5, 0, tzinfo=UTC)
 
 
 def _unit(name: str) -> MigrationUnit:
@@ -81,7 +81,7 @@ class TestReportFormatter:
         assert "| service-b | `MIGRATION_FAILED` | — | line 1 err \\| detail |" in md
 
     def test_given_wave_report_with_origin_snapshot_when_formatting_json_then_serializes_datetimes_and_enums(self) -> None:
-        captured = datetime(2026, 11, 15, 10, 1, 0, tzinfo=timezone.utc)
+        captured = datetime(2026, 11, 15, 10, 1, 0, tzinfo=UTC)
         records = [
             UnitExecutionRecord(
                 unit=_unit("service-a"),

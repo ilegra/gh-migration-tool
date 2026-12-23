@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 import requests
@@ -27,7 +27,7 @@ def _unit(github_workflow: str | None = "ci.yml") -> MigrationUnit:
 
 def _mig_result() -> MigrationStageResult:
     return MigrationStageResult(
-        unit_name="service-a", passed=True, origin_snapshot=OriginSnapshot(captured_at=datetime.now(timezone.utc), branch_heads={"main": "sha1"})
+        unit_name="service-a", passed=True, origin_snapshot=OriginSnapshot(captured_at=datetime.now(UTC), branch_heads={"main": "sha1"})
     )
 
 

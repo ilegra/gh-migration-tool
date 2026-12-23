@@ -16,18 +16,14 @@ from gh_migration_tool.settings import MigrationSettings
 
 JOB_API_URL = "https://jenkins.example.com/job/team/job/service-a/api/json"
 SECOND_JOB_API_URL = "https://jenkins.example.com/job/team/job/service-a-deploy/api/json"
-LAST_BUILD_API_URL = "https://jenkins.example.com/job/team/job/service-a/lastBuild/api/json"
-CRUMB_API_URL = "https://jenkins.example.com/crumbIssuer/api/json"
-BUILD_TRIGGER_URL = "https://jenkins.example.com/job/team/job/service-a/build"
 
 
-def _unit(jenkins_job: str | None = "team/service-a", project: str | None = "team") -> MigrationUnit:
+def _unit(project: str | None = "team") -> MigrationUnit:
     return MigrationUnit(
         name="service-a",
         project=project,
         origin_url="https://dev.azure.com/org/p/_git/service-a",
         destination_url="https://github.com/org/service-a.git",
-        jenkins_job=jenkins_job,
     )
 
 
@@ -82,14 +78,16 @@ class TestJenkinsJobPreCheck:
         assert res.details == {}
         inv.get_pipelines_for_repository.assert_called_once_with(project_slug="team", repo_slug="service-a")
 
-    def test_given_missing_project_on_unit_when_querying_pipeline_inventory_then_passes_empty_project_slug(self) -> None:
+    def test_given_missing_project_on_unit_when_executing_pre_check_then_fails_without_querying_inventory(self) -> None:
         inv = _pipeline_inventory([])
 
         res = JenkinsJobPreCheck(pipeline_inventory=inv).execute(_unit(project=None), _context())
 
         assert res.check_name == "jenkins_job_pre_check"
-        assert res.passed is True
-        inv.get_pipelines_for_repository.assert_called_once_with(project_slug="", repo_slug="service-a")
+        assert res.passed is False
+        assert "missing required 'project'" in res.message
+        assert res.details == {}
+        inv.get_pipelines_for_repository.assert_not_called()
 
     def test_given_pipeline_inventory_error_when_executing_pre_check_then_returns_failed_result(self) -> None:
         inv = MagicMock()
@@ -233,16 +231,47 @@ class TestJenkinsJobPreCheck:
 
 
 class TestJenkinsTriggerPostCheck:
-    def test_given_no_jenkins_job_when_executing_post_check_then_skips_and_passes(self) -> None:
-        res = JenkinsTriggerPostCheck().execute(_unit(jenkins_job=None), _mig_result(), _context())
+    def test_given_none_pipeline_inventory_when_initializing_post_check_then_raises_value_error(self) -> None:
+        with pytest.raises(ValueError, match="pipeline_inventory"):
+            JenkinsTriggerPostCheck(pipeline_inventory=None)  # type: ignore[arg-type]
+
+    def test_given_no_jenkins_records_in_inventory_when_executing_post_check_then_skips_and_passes(self) -> None:
+        inv = _pipeline_inventory([_jenkins_record("ci.yml", platform="github")])
+
+        res = JenkinsTriggerPostCheck(pipeline_inventory=inv).execute(_unit(), _mig_result(), _context())
 
         assert res.check_name == "jenkins_trigger_post_check"
         assert res.passed is True
         assert "skipping" in res.message
         assert res.details == {}
+        inv.get_pipelines_for_repository.assert_called_once_with(project_slug="team", repo_slug="service-a")
+
+    def test_given_missing_project_on_unit_when_executing_post_check_then_fails_without_querying_inventory(self) -> None:
+        inv = _pipeline_inventory([])
+
+        res = JenkinsTriggerPostCheck(pipeline_inventory=inv).execute(_unit(project=None), _mig_result(), _context())
+
+        assert res.check_name == "jenkins_trigger_post_check"
+        assert res.passed is False
+        assert "missing required 'project'" in res.message
+        assert res.details == {}
+        inv.get_pipelines_for_repository.assert_not_called()
+
+    def test_given_pipeline_inventory_error_when_executing_post_check_then_returns_failed_result(self) -> None:
+        inv = MagicMock()
+        inv.get_pipelines_for_repository.side_effect = RuntimeError("sheet unavailable")
+
+        res = JenkinsTriggerPostCheck(pipeline_inventory=inv).execute(_unit(), _mig_result(), _context())
+
+        assert res.check_name == "jenkins_trigger_post_check"
+        assert res.passed is False
+        assert "sheet unavailable" in res.message
+        assert res.details == {}
 
     def test_given_missing_jenkins_url_when_executing_post_check_then_fails(self) -> None:
-        res = JenkinsTriggerPostCheck().execute(_unit(), _mig_result(), _context(jenkins_url=""))
+        inv = _pipeline_inventory([_jenkins_record("team/service-a")])
+
+        res = JenkinsTriggerPostCheck(pipeline_inventory=inv).execute(_unit(), _mig_result(), _context(jenkins_url=""))
 
         assert res.check_name == "jenkins_trigger_post_check"
         assert res.passed is False
@@ -250,122 +279,147 @@ class TestJenkinsTriggerPostCheck:
         assert res.details == {}
 
     @responses.activate
-    def test_given_successful_jenkins_trigger_when_executing_post_check_then_passes(self) -> None:
-        responses.add(responses.GET, CRUMB_API_URL, status=404)
-        responses.add(responses.POST, BUILD_TRIGGER_URL, status=201)
-        responses.add(responses.GET, LAST_BUILD_API_URL, json={"building": False, "result": "SUCCESS"}, status=200)
+    def test_given_multiple_valid_jenkins_jobs_when_executing_post_check_then_verifies_read_only_and_passes(self) -> None:
+        inv = _pipeline_inventory(
+            [
+                _jenkins_record("team/service-a"),
+                _jenkins_record("team/service-a"),  # duplicate ignored
+                _jenkins_record("team/service-a-deploy"),
+                _jenkins_record("ci.yml", platform="github"),
+            ]
+        )
+        responses.add(responses.GET, JOB_API_URL, json={"buildable": True, "inQueue": False, "color": "blue"}, status=200)
+        responses.add(responses.GET, SECOND_JOB_API_URL, json={"buildable": True, "inQueue": False, "color": "red"}, status=200)
 
-        res = JenkinsTriggerPostCheck(sleep_fn=lambda _: None).execute(_unit(), _mig_result(), _context())
-
-        assert res.check_name == "jenkins_trigger_post_check"
-        assert res.passed is True
-        assert "succeeded" in res.message
-        assert res.details == {}
-
-    @responses.activate
-    def test_given_csrf_crumb_endpoint_when_executing_post_check_then_attaches_crumb_header_to_trigger(self) -> None:
-        responses.add(responses.GET, CRUMB_API_URL, json={"crumbRequestField": "Jenkins-Crumb", "crumb": "crumb-xyz"}, status=200)
-        responses.add(responses.POST, BUILD_TRIGGER_URL, status=201)
-        responses.add(responses.GET, LAST_BUILD_API_URL, json={"building": False, "result": "SUCCESS"}, status=200)
-
-        res = JenkinsTriggerPostCheck(sleep_fn=lambda _: None).execute(_unit(), _mig_result(), _context())
+        res = JenkinsTriggerPostCheck(pipeline_inventory=inv).execute(_unit(), _mig_result(), _context())
 
         assert res.check_name == "jenkins_trigger_post_check"
         assert res.passed is True
-        assert "succeeded" in res.message
-        assert res.details == {}
-        assert responses.calls[1].request.headers["Jenkins-Crumb"] == "crumb-xyz"
+        assert res.message == "All 2 Jenkins job(s) exist and are in a valid state."
+        assert len(responses.calls) == 2
+        assert all(call.request.method == "GET" for call in responses.calls)
+        assert res.details["jobs"] == [
+            {
+                "job": "team/service-a",
+                "passed": True,
+                "buildable": True,
+                "in_queue": False,
+                "building": False,
+                "color": "blue",
+                "message": "Jenkins job 'team/service-a' exists and is in a valid state.",
+            },
+            {
+                "job": "team/service-a-deploy",
+                "passed": True,
+                "buildable": True,
+                "in_queue": False,
+                "building": False,
+                "color": "red",
+                "message": "Jenkins job 'team/service-a-deploy' exists and is in a valid state.",
+            },
+        ]
 
+    @pytest.mark.parametrize(("buildable", "color"), [(False, "blue"), (True, "disabled"), (False, "disabled")])
     @responses.activate
-    def test_given_failed_jenkins_trigger_build_when_executing_post_check_then_fails(self) -> None:
-        responses.add(responses.GET, CRUMB_API_URL, status=404)
-        responses.add(responses.POST, BUILD_TRIGGER_URL, status=201)
-        responses.add(responses.GET, LAST_BUILD_API_URL, json={"building": False, "result": "FAILURE"}, status=200)
+    def test_given_disabled_or_unbuildable_job_when_executing_post_check_then_fails(self, buildable: bool, color: str) -> None:
+        inv = _pipeline_inventory([_jenkins_record("team/service-a")])
+        responses.add(responses.GET, JOB_API_URL, json={"buildable": buildable, "inQueue": False, "color": color}, status=200)
 
-        res = JenkinsTriggerPostCheck(sleep_fn=lambda _: None).execute(_unit(), _mig_result(), _context())
+        res = JenkinsTriggerPostCheck(pipeline_inventory=inv).execute(_unit(), _mig_result(), _context())
 
         assert res.check_name == "jenkins_trigger_post_check"
         assert res.passed is False
-        assert "FAILURE" in res.message
-        assert res.details == {"result": "FAILURE"}
+        assert "disabled or not buildable" in res.message
+        assert res.details["jobs"][0]["passed"] is False
+        assert res.details["jobs"][0]["buildable"] is buildable
+        assert res.details["jobs"][0]["color"] == color
 
     @responses.activate
-    def test_given_jenkins_trigger_http_403_when_executing_post_check_then_fails(self) -> None:
-        responses.add(responses.GET, CRUMB_API_URL, status=404)
-        responses.add(responses.POST, BUILD_TRIGGER_URL, status=403)
+    def test_given_queued_jenkins_job_when_executing_post_check_then_fails(self) -> None:
+        inv = _pipeline_inventory([_jenkins_record("team/service-a")])
+        responses.add(responses.GET, JOB_API_URL, json={"buildable": True, "inQueue": True, "color": "blue"}, status=200)
 
-        res = JenkinsTriggerPostCheck(sleep_fn=lambda _: None).execute(_unit(), _mig_result(), _context())
+        res = JenkinsTriggerPostCheck(pipeline_inventory=inv).execute(_unit(), _mig_result(), _context())
 
         assert res.check_name == "jenkins_trigger_post_check"
         assert res.passed is False
-        assert "HTTP 403" in res.message
-        assert res.details == {}
+        assert "queued or running" in res.message
+        assert res.details["jobs"][0]["passed"] is False
+        assert res.details["jobs"][0]["in_queue"] is True
 
     @responses.activate
-    def test_given_jenkins_trigger_http_500_when_executing_post_check_then_fails(self) -> None:
-        responses.add(responses.GET, CRUMB_API_URL, status=404)
-        responses.add(responses.POST, BUILD_TRIGGER_URL, status=500)
+    def test_given_animating_jenkins_job_when_executing_post_check_then_fails(self) -> None:
+        inv = _pipeline_inventory([_jenkins_record("team/service-a")])
+        responses.add(responses.GET, JOB_API_URL, json={"buildable": True, "inQueue": False, "color": "blue_anime"}, status=200)
 
-        res = JenkinsTriggerPostCheck(sleep_fn=lambda _: None).execute(_unit(), _mig_result(), _context())
+        res = JenkinsTriggerPostCheck(pipeline_inventory=inv).execute(_unit(), _mig_result(), _context())
+
+        assert res.check_name == "jenkins_trigger_post_check"
+        assert res.passed is False
+        assert "queued or running" in res.message
+        assert res.details["jobs"][0]["passed"] is False
+        assert res.details["jobs"][0]["building"] is True
+
+    @responses.activate
+    def test_given_mixed_missing_and_valid_jobs_when_executing_post_check_then_reports_all_outcomes(self) -> None:
+        inv = _pipeline_inventory([_jenkins_record("team/service-a"), _jenkins_record("team/service-a-deploy")])
+        responses.add(responses.GET, JOB_API_URL, status=404)
+        responses.add(responses.GET, SECOND_JOB_API_URL, json={"buildable": True, "inQueue": False, "color": "blue"}, status=200)
+
+        res = JenkinsTriggerPostCheck(pipeline_inventory=inv).execute(_unit(), _mig_result(), _context())
+
+        assert res.check_name == "jenkins_trigger_post_check"
+        assert res.passed is False
+        assert "does not exist (HTTP 404)" in res.message
+        assert len(res.details["jobs"]) == 2
+        assert res.details["jobs"][0]["status_code"] == 404
+        assert res.details["jobs"][0]["passed"] is False
+        assert res.details["jobs"][1]["passed"] is True
+
+    @responses.activate
+    def test_given_invalid_json_response_when_executing_post_check_then_fails(self) -> None:
+        inv = _pipeline_inventory([_jenkins_record("team/service-a")])
+        responses.add(responses.GET, JOB_API_URL, body="not-json", status=200)
+
+        res = JenkinsTriggerPostCheck(pipeline_inventory=inv).execute(_unit(), _mig_result(), _context())
+
+        assert res.check_name == "jenkins_trigger_post_check"
+        assert res.passed is False
+        assert "invalid JSON" in res.message
+        assert res.details["jobs"][0]["passed"] is False
+
+    @responses.activate
+    def test_given_non_dict_json_response_when_executing_post_check_then_fails(self) -> None:
+        inv = _pipeline_inventory([_jenkins_record("team/service-a")])
+        responses.add(responses.GET, JOB_API_URL, json=["unexpected"], status=200)
+
+        res = JenkinsTriggerPostCheck(pipeline_inventory=inv).execute(_unit(), _mig_result(), _context())
+
+        assert res.check_name == "jenkins_trigger_post_check"
+        assert res.passed is False
+        assert "invalid JSON" in res.message
+        assert res.details["jobs"][0]["passed"] is False
+
+    @responses.activate
+    def test_given_http_500_from_jenkins_when_executing_post_check_then_retries_and_fails(self) -> None:
+        inv = _pipeline_inventory([_jenkins_record("team/service-a")])
+        responses.add(responses.GET, JOB_API_URL, status=500)
+
+        res = JenkinsTriggerPostCheck(pipeline_inventory=inv).execute(_unit(), _mig_result(), _context())
 
         assert res.check_name == "jenkins_trigger_post_check"
         assert res.passed is False
         assert "500 error responses" in res.message
-        assert res.details == {}
+        assert res.details["jobs"][0]["passed"] is False
 
-    @responses.activate
-    def test_given_transient_503_on_jenkins_trigger_when_executing_post_check_then_retries_and_passes(self) -> None:
-        responses.add(responses.GET, CRUMB_API_URL, status=404)
-        responses.add(responses.POST, BUILD_TRIGGER_URL, status=503)
-        responses.add(responses.POST, BUILD_TRIGGER_URL, status=201)
-        responses.add(responses.GET, LAST_BUILD_API_URL, json={"building": False, "result": "SUCCESS"}, status=200)
-
-        res = JenkinsTriggerPostCheck(sleep_fn=lambda _: None).execute(_unit(), _mig_result(), _context())
-
-        assert res.check_name == "jenkins_trigger_post_check"
-        assert res.passed is True
-        assert "succeeded" in res.message
-        assert res.details == {}
-        assert len(responses.calls) == 4
-
-    def test_given_building_and_transient_poll_errors_when_executing_jenkins_post_check_then_polls_until_success(self) -> None:
-        session = MagicMock()
-        session.post.return_value = MagicMock(status_code=201)
-        session.get.side_effect = [
-            MagicMock(status_code=404),  # crumbIssuer
-            requests.ConnectionError("transient poll error"),
-            MagicMock(status_code=502),
-            MagicMock(status_code=200, json=MagicMock(return_value={"building": True, "result": None})),
-            MagicMock(status_code=200, json=MagicMock(return_value={"building": False, "result": "SUCCESS"})),
-        ]
-
-        res = JenkinsTriggerPostCheck(session=session, sleep_fn=lambda _: None).execute(_unit(), _mig_result(), _context(poll_timeout=1.0))
-
-        assert res.check_name == "jenkins_trigger_post_check"
-        assert res.passed is True
-        assert "succeeded" in res.message
-        assert res.details == {}
-        assert session.get.call_count == 5
-
-    @responses.activate
-    def test_given_jenkins_build_never_completes_when_executing_post_check_then_times_out_and_fails(self) -> None:
-        responses.add(responses.GET, CRUMB_API_URL, status=404)
-        responses.add(responses.POST, BUILD_TRIGGER_URL, status=201)
-
-        res = JenkinsTriggerPostCheck(sleep_fn=lambda _: None).execute(_unit(), _mig_result(), _context(poll_timeout=0.0))
-
-        assert res.check_name == "jenkins_trigger_post_check"
-        assert res.passed is False
-        assert "Timed out" in res.message
-        assert res.details == {}
-
-    def test_given_network_error_on_jenkins_trigger_when_executing_post_check_then_fails(self) -> None:
+    def test_given_network_error_when_executing_post_check_then_returns_failed_result(self) -> None:
+        inv = _pipeline_inventory([_jenkins_record("team/service-a")])
         session = MagicMock()
         session.get.side_effect = requests.Timeout("read timed out")
 
-        res = JenkinsTriggerPostCheck(session=session, sleep_fn=lambda _: None).execute(_unit(), _mig_result(), _context())
+        res = JenkinsTriggerPostCheck(pipeline_inventory=inv, session=session).execute(_unit(), _mig_result(), _context())
 
         assert res.check_name == "jenkins_trigger_post_check"
         assert res.passed is False
         assert "read timed out" in res.message
-        assert res.details == {}
+        assert res.details["jobs"][0]["passed"] is False

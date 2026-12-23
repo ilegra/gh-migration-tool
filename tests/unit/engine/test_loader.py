@@ -99,7 +99,6 @@ units:
         assert unit.repository_settings == {}
         assert unit.teams == {}
         assert unit.rulesets == []
-        assert unit.jenkins_job is None
         assert unit.github_workflow is None
         assert unit.metadata == {}
 

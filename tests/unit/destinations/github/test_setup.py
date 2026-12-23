@@ -10,7 +10,12 @@ import requests
 import responses
 
 from gh_migration_tool.contracts import MigrationUnit, WaveContext
-from gh_migration_tool.destinations.github.setup import GitHubApiSetup, VerifyRepoExistsGitHubSetup, parse_github_owner_repo
+from gh_migration_tool.destinations.github.setup import (
+    GitHubApiSetup,
+    VerifyRepoExistsGitHubSetup,
+    parse_github_owner_repo,
+    update_repository_default_branch,
+)
 from gh_migration_tool.settings import MigrationSettings
 
 
@@ -475,3 +480,113 @@ class TestGitHubApiSetup:
         assert res.passed is False
         assert res.created is False
         assert "rulesets unreachable" in res.message
+
+
+class TestUpdateRepositoryDefaultBranch:
+    @responses.activate
+    def test_given_default_branch_when_updating_default_branch_then_patches_repo_and_succeeds(self) -> None:
+        unit = MigrationUnit(
+            name="service-a",
+            origin_url="https://bitbucket.org/org/service-a.git",
+            destination_url="https://github.com/my-org/service-a.git",
+            default_branch="master",
+        )
+        responses.add(responses.PATCH, "https://api.github.com/repos/my-org/service-a", json={"default_branch": "master"}, status=200)
+
+        passed, message = update_repository_default_branch(unit, _context())
+
+        assert passed is True
+        assert message == ""
+        assert len(responses.calls) == 1
+        assert responses.calls[0].request.method == "PATCH"
+        assert responses.calls[0].request.url == "https://api.github.com/repos/my-org/service-a"
+        assert responses.calls[0].request.body == b'{"default_branch": "master"}'
+
+    @responses.activate
+    def test_given_none_default_branch_when_updating_default_branch_then_skips_http_call(self) -> None:
+        unit = MigrationUnit(
+            name="service-a", origin_url="https://bitbucket.org/org/service-a.git", destination_url="https://github.com/my-org/service-a.git"
+        )
+
+        passed, message = update_repository_default_branch(unit, _context())
+
+        assert passed is True
+        assert message == ""
+        assert len(responses.calls) == 0
+
+    def test_given_missing_token_provider_when_updating_default_branch_then_returns_failed(self) -> None:
+        unit = MigrationUnit(
+            name="service-a",
+            origin_url="https://bitbucket.org/org/service-a.git",
+            destination_url="https://github.com/my-org/service-a.git",
+            default_branch="master",
+        )
+
+        passed, message = update_repository_default_branch(unit, _context(has_token_provider=False))
+
+        assert passed is False
+        assert "GitHubAppTokenProvider" in message
+
+    @responses.activate
+    def test_given_http_422_with_message_when_updating_default_branch_then_returns_clear_branch_missing_error(self) -> None:
+        unit = MigrationUnit(
+            name="service-a",
+            origin_url="https://bitbucket.org/org/service-a.git",
+            destination_url="https://github.com/my-org/service-a.git",
+            default_branch="missing-branch",
+        )
+        responses.add(responses.PATCH, "https://api.github.com/repos/my-org/service-a", json={"message": "Validation Failed"}, status=422)
+
+        passed, message = update_repository_default_branch(unit, _context())
+
+        assert passed is False
+        assert "missing-branch" in message
+        assert "HTTP 422" in message
+        assert "Validation Failed" in message
+        assert "Verify the branch exists" in message
+
+    @responses.activate
+    def test_given_http_422_with_non_json_body_when_updating_default_branch_then_returns_clear_error(self) -> None:
+        unit = MigrationUnit(
+            name="service-a",
+            origin_url="https://bitbucket.org/org/service-a.git",
+            destination_url="https://github.com/my-org/service-a.git",
+            default_branch="missing-branch",
+        )
+        responses.add(responses.PATCH, "https://api.github.com/repos/my-org/service-a", body="not-json", status=422)
+
+        passed, message = update_repository_default_branch(unit, _context())
+
+        assert passed is False
+        assert "HTTP 422" in message
+        assert "Verify the branch exists" in message
+
+    @responses.activate
+    def test_given_http_403_when_updating_default_branch_then_returns_failed(self) -> None:
+        unit = MigrationUnit(
+            name="service-a",
+            origin_url="https://bitbucket.org/org/service-a.git",
+            destination_url="https://github.com/my-org/service-a.git",
+            default_branch="master",
+        )
+        responses.add(responses.PATCH, "https://api.github.com/repos/my-org/service-a", status=403)
+
+        passed, message = update_repository_default_branch(unit, _context())
+
+        assert passed is False
+        assert "HTTP 403" in message
+
+    def test_given_network_error_when_updating_default_branch_then_returns_failed(self) -> None:
+        unit = MigrationUnit(
+            name="service-a",
+            origin_url="https://bitbucket.org/org/service-a.git",
+            destination_url="https://github.com/my-org/service-a.git",
+            default_branch="master",
+        )
+        session = MagicMock()
+        session.patch.side_effect = requests.Timeout("patch timed out")
+
+        passed, message = update_repository_default_branch(unit, _context(), session=session)
+
+        assert passed is False
+        assert "patch timed out" in message

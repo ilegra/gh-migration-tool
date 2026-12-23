@@ -43,6 +43,8 @@ class MigrationUnit:
     atomic_group: str | None = None
     origin_provider: str | None = None
     branch_mapping: dict[str, str] = field(default_factory=dict)
+    default_branch: str | None = None
+    """Optional target default branch applied on GitHub after Migration (default: None, keeps org default)."""
     origin_exclusive_paths: list[str] = field(default_factory=list)
     destination_exclusive_paths: list[str] = field(default_factory=list)
     visibility: RepoVisibility = "private"

@@ -84,6 +84,14 @@ class FileWaveLoader(WaveLoader):
         if visibility not in _VALID_VISIBILITIES:
             raise ValueError(f"Unit '{name}' has invalid visibility '{visibility}'. Expected one of {_VALID_VISIBILITIES}.")
 
+        raw_default_branch = raw.get("default_branch")
+        if raw_default_branch is None:
+            default_branch: str | None = None
+        elif isinstance(raw_default_branch, str) and raw_default_branch.strip():
+            default_branch = raw_default_branch.strip()
+        else:
+            raise ValueError(f"Unit '{name}' has invalid default_branch '{raw_default_branch}'. Expected a non-empty string.")
+
         raw_lock = raw.get("lock_origin", False)
         if raw_lock is None:
             lock_origin = False
@@ -108,6 +116,7 @@ class FileWaveLoader(WaveLoader):
             atomic_group=raw.get("atomic_group"),
             origin_provider=raw.get("origin_provider"),
             branch_mapping=dict(raw.get("branch_mapping") or {}),
+            default_branch=default_branch,
             origin_exclusive_paths=list(raw.get("origin_exclusive_paths") or []),
             destination_exclusive_paths=list(raw.get("destination_exclusive_paths") or []),
             visibility=cast(RepoVisibility, visibility),

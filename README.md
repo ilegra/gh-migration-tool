@@ -341,6 +341,7 @@ units:
       delete_branch_on_merge: true
     branch_mapping:
       master: main
+    default_branch: main
     origin_exclusive_paths:
       - .gitlab-ci.yml
     destination_exclusive_paths:

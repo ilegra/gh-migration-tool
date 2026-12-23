@@ -24,6 +24,7 @@ units:
     origin_provider: ado
     branch_mapping:
       master: main
+    default_branch: main
     origin_exclusive_paths:
       - azure-pipelines.yml
     destination_exclusive_paths:
@@ -56,6 +57,7 @@ units:
         assert unit.atomic_group == "core-app"
         assert unit.origin_provider == "ado"
         assert unit.branch_mapping == {"master": "main"}
+        assert unit.default_branch == "main"
         assert unit.origin_exclusive_paths == ["azure-pipelines.yml"]
         assert unit.destination_exclusive_paths == [".github"]
         assert unit.visibility == "internal"
@@ -92,6 +94,7 @@ units:
         assert unit.atomic_group is None
         assert unit.origin_provider is None
         assert unit.branch_mapping == {}
+        assert unit.default_branch is None
         assert unit.origin_exclusive_paths == []
         assert unit.destination_exclusive_paths == []
         assert unit.visibility == "private"
@@ -251,4 +254,63 @@ units:
         )
 
         with pytest.raises(ValueError, match="invalid repository_settings"):
+            FileWaveLoader().load(manifest)
+
+    def test_given_null_default_branch_when_loading_then_defaults_to_none(self, tmp_path: Path) -> None:
+        manifest = tmp_path / "null_default_branch.yaml"
+        manifest.write_text(
+            """
+units:
+  - name: repo-null-branch
+    origin_url: https://bitbucket.org/ws/repo-null-branch
+    destination_url: https://github.com/org/repo-null-branch.git
+    default_branch: null
+""",
+            encoding="utf-8",
+        )
+
+        units = FileWaveLoader().load(manifest)
+
+        assert len(units) == 1
+        assert units[0].default_branch is None
+
+    def test_given_default_branch_with_whitespace_when_loading_then_strips_value(self, tmp_path: Path) -> None:
+        manifest = tmp_path / "padded_default_branch.json"
+        manifest.write_text(
+            json.dumps(
+                [
+                    {
+                        "name": "repo-padded",
+                        "origin_url": "https://bitbucket.org/ws/repo-padded.git",
+                        "destination_url": "https://github.com/org/repo-padded.git",
+                        "default_branch": "  master  ",
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        units = FileWaveLoader().load(manifest)
+
+        assert len(units) == 1
+        assert units[0].default_branch == "master"
+
+    @pytest.mark.parametrize("bad_value", [123, "", "   ", ["master"]])
+    def test_given_invalid_default_branch_when_loading_then_raises_value_error(self, tmp_path: Path, bad_value: object) -> None:
+        manifest = tmp_path / "bad_default_branch.json"
+        manifest.write_text(
+            json.dumps(
+                [
+                    {
+                        "name": "repo-bad-branch",
+                        "origin_url": "https://bitbucket.org/ws/repo-bad-branch.git",
+                        "destination_url": "https://github.com/org/repo-bad-branch.git",
+                        "default_branch": bad_value,
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValueError, match="invalid default_branch"):
             FileWaveLoader().load(manifest)

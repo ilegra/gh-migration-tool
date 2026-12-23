@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from gh_migration_inventory_manager import MigrationStatus
@@ -725,3 +725,85 @@ class TestUnitRunner:
         migrator.migrate.assert_not_called()
         post_check.execute.assert_not_called()
         inventory.update_progress.assert_not_called()
+
+
+class TestUnitRunnerDefaultBranch:
+    def test_given_default_branch_when_migration_succeeds_then_updates_default_branch_before_pipeline_migrators(self) -> None:
+        events: list[str] = []
+
+        def _fake_update(unit: MigrationUnit, context: WaveContext) -> tuple[bool, str]:
+            events.append(f"default_branch:{unit.default_branch}")
+            return True, ""
+
+        migrator = _RecordingPipelineMigrator("ci", events)
+        unit = MigrationUnit(
+            name="repo-master",
+            origin_url="https://bitbucket.org/ws/repo-master.git",
+            destination_url="https://github.com/org/repo-master.git",
+            default_branch="master",
+        )
+        runner = _make_runner(pipeline_migrators=[migrator])
+
+        with patch("gh_migration_tool.runner.update_repository_default_branch", side_effect=_fake_update) as mock_update:
+            record = runner.run(unit, _context())
+
+        assert record.status == UnitStatus.SUCCEEDED
+        assert mock_update.call_count == 1
+        assert events == ["default_branch:master", "exec:ci"]
+
+    def test_given_default_branch_none_when_migration_succeeds_then_skips_default_branch_update(self) -> None:
+        runner = _make_runner()
+
+        with patch("gh_migration_tool.runner.update_repository_default_branch") as mock_update:
+            record = runner.run(_unit("repo-default"), _context())
+
+        assert record.status == UnitStatus.SUCCEEDED
+        mock_update.assert_not_called()
+
+    def test_given_default_branch_update_failure_when_running_unit_then_marks_migration_failed_and_rolls_back_origin_lock(self) -> None:
+        origin_lock = MagicMock(spec=OriginLock)
+        origin_lock.name = "bb-lock"
+        origin_lock.lock.return_value = OriginLockResult(unit_name="repo-bad-default", passed=True, lock_name="bb-lock")
+        origin_lock.unlock.return_value = OriginLockResult(unit_name="repo-bad-default", passed=True, lock_name="bb-lock")
+        unit = MigrationUnit(
+            name="repo-bad-default",
+            origin_url="https://bitbucket.org/ws/repo-bad-default.git",
+            destination_url="https://github.com/org/repo-bad-default.git",
+            default_branch="missing-branch",
+            lock_origin=True,
+        )
+        runner = _make_runner(origin_lock=origin_lock)
+
+        with patch(
+            "gh_migration_tool.runner.update_repository_default_branch",
+            return_value=(False, "Failed to set default branch 'missing-branch': HTTP 422."),
+        ):
+            record = runner.run(unit, _context())
+
+        assert record.status == UnitStatus.MIGRATION_FAILED
+        assert record.migration_result is not None
+        assert record.migration_result.passed is False
+        assert "HTTP 422" in record.error_summary
+        assert "HTTP 422" in record.migration_result.errors[0]
+        origin_lock.unlock.assert_called_once()
+
+    def test_given_default_branch_update_exception_when_running_unit_then_marks_migration_failed_and_rolls_back(self) -> None:
+        origin_lock = MagicMock(spec=OriginLock)
+        origin_lock.name = "bb-lock"
+        origin_lock.lock.return_value = OriginLockResult(unit_name="repo-exc-default", passed=True, lock_name="bb-lock")
+        origin_lock.unlock.return_value = OriginLockResult(unit_name="repo-exc-default", passed=True, lock_name="bb-lock")
+        unit = MigrationUnit(
+            name="repo-exc-default",
+            origin_url="https://bitbucket.org/ws/repo-exc-default.git",
+            destination_url="https://github.com/org/repo-exc-default.git",
+            default_branch="master",
+            lock_origin=True,
+        )
+        runner = _make_runner(origin_lock=origin_lock)
+
+        with patch("gh_migration_tool.runner.update_repository_default_branch", side_effect=RuntimeError("boom")):
+            record = runner.run(unit, _context())
+
+        assert record.status == UnitStatus.MIGRATION_FAILED
+        assert "boom" in record.error_summary
+        origin_lock.unlock.assert_called_once()

@@ -31,6 +31,7 @@ from gh_migration_tool.contracts import (
     WaveReport,
 )
 from gh_migration_tool.destinations.github import GitHubApiSetup
+from gh_migration_tool.destinations.github.setup import update_repository_default_branch
 from gh_migration_tool.engine._concurrency import run_parallel_by_unit
 from gh_migration_tool.engine.git_sync import GitSyncMigrator, SourceDriftPostCheck
 from gh_migration_tool.engine.inventory import InventoryClient, is_unit_already_migrated, update_inventory
@@ -117,6 +118,16 @@ class UnitRunner:
             return self._fail(record, UnitStatus.MIGRATION_FAILED, error_summary)
         logger.info("Unit '%s': completed migration", unit.name)
 
+        if unit.default_branch is not None:
+            logger.info("Unit '%s': setting default branch to '%s'", unit.name, unit.default_branch)
+            ok, err = self._run_set_default_branch(unit, context)
+            if not ok:
+                mig_result.passed = False
+                mig_result.errors.append(err)
+                error_summary = self._rollback(record, context, err, trigger_stage="migration")
+                return self._fail(record, UnitStatus.MIGRATION_FAILED, error_summary)
+            logger.info("Unit '%s': completed setting default branch to '%s'", unit.name, unit.default_branch)
+
         logger.info("Unit '%s': starting pipeline_migrators", unit.name)
         record.pipeline_migrations = self._run_pipeline_migrators(unit, mig_result, context, write_state)
         if not all(r.passed for r in record.pipeline_migrations):
@@ -189,6 +200,14 @@ class UnitRunner:
             return self.migrator.migrate(unit, context)
         except Exception as exc:
             return MigrationStageResult(unit_name=unit.name, passed=False, errors=[str(exc)])
+
+    @staticmethod
+    def _run_set_default_branch(unit: MigrationUnit, context: WaveContext) -> tuple[bool, str]:
+        try:
+            return update_repository_default_branch(unit, context)
+        except Exception as exc:
+            logger.error("Failed to set default branch '%s' for unit '%s': %s", unit.default_branch, unit.name, exc)
+            return False, f"Failed to set default branch '{unit.default_branch}': {exc}"
 
     def _run_pipeline_migrators(
         self, unit: MigrationUnit, mig_result: MigrationStageResult, context: WaveContext, write_state: Callable[[str, str, Any], None] | None

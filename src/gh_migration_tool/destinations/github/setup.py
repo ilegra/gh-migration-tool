@@ -44,8 +44,67 @@ def resolve_github_target(unit: MigrationUnit, context: WaveContext) -> tuple[st
     return owner, repo, api_url, github_headers(token)
 
 
+def update_repository_default_branch(unit: MigrationUnit, context: WaveContext, session: requests.Session | None = None) -> tuple[bool, str]:
+    """Update a destination GitHub repository's default branch via PATCH /repos/{owner}/{repo}.
+
+    Intended to run after git sync so the target branch exists on GitHub.
+
+    Args:
+        unit: Migration unit containing ``destination_url`` and optional ``default_branch``.
+        context: Wave runtime context providing GitHub API settings and token provider.
+        session: Optional HTTP session for connection reuse or testing.
+
+    Returns:
+        Tuple of ``(passed, error_message)``. When ``unit.default_branch`` is unset,
+        returns ``(True, "")`` without issuing an HTTP request.
+    """
+    if not unit.default_branch:
+        return True, ""
+
+    target = resolve_github_target(unit, context)
+    if target is None:
+        return False, "GitHubAppTokenProvider is not configured."
+
+    owner, repo, api_url, headers = target
+    url = f"{api_url}/repos/{owner}/{repo}"
+    http_session = session or build_http_session()
+    try:
+        resp = http_session.patch(url, headers=headers, json={"default_branch": unit.default_branch}, timeout=context.settings.http_timeout_seconds)
+    except requests.RequestException as exc:
+        logger.error("Failed to set default branch '%s' on '%s/%s': %s", unit.default_branch, owner, repo, exc)
+        return False, f"Failed to set default branch '{unit.default_branch}' on '{owner}/{repo}': {exc}"
+
+    if resp.status_code == 200:
+        logger.info("Set default branch to '%s' on '%s/%s'", unit.default_branch, owner, repo)
+        return True, ""
+
+    if resp.status_code == 422:
+        detail = ""
+        try:
+            body = resp.json()
+            if isinstance(body, dict) and body.get("message"):
+                detail = f" ({body['message']})"
+        except ValueError:
+            pass
+        msg = (
+            f"Failed to set default branch '{unit.default_branch}' on '{owner}/{repo}': "
+            f"HTTP 422{detail}. Verify the branch exists on the destination after sync."
+        )
+        logger.error("%s", msg)
+        return False, msg
+
+    msg = f"Failed to set default branch '{unit.default_branch}' on '{owner}/{repo}': HTTP {resp.status_code}."
+    logger.error("%s", msg)
+    return False, msg
+
+
 class VerifyRepoExistsGitHubSetup(GitHubSetup):
-    """Verifies that the target GitHub repository already exists (e.g. via IaC)."""
+    """Read-only GitHubSetup for repositories already provisioned externally (e.g. via IaC).
+
+    Verifies that the target GitHub repository exists using a single
+    ``GET /repos/{owner}/{repo}`` request. It does not create repositories,
+    apply repository settings, assign teams, or reconcile rulesets.
+    """
 
     def __init__(self, session: requests.Session | None = None) -> None:
         self._session = session or build_http_session()

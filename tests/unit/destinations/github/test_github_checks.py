@@ -132,3 +132,20 @@ class TestGitHubActionsTriggerPostCheck:
         assert res.passed is False
         assert "Timed out" in res.message
         assert res.details == {}
+
+    @responses.activate
+    def test_given_custom_default_branch_when_executing_post_check_then_dispatches_using_default_branch(self) -> None:
+        unit = MigrationUnit(
+            name="service-a",
+            origin_url="https://bitbucket.org/org/service-a.git",
+            destination_url="https://github.com/org/service-a.git",
+            github_workflow="ci.yml",
+            default_branch="master",
+        )
+        responses.add(responses.POST, DISPATCH_URL, status=204)
+        responses.add(responses.GET, RUNS_URL, json={"workflow_runs": [{"status": "completed", "conclusion": "success"}]}, status=200)
+
+        res = GitHubActionsTriggerPostCheck(sleep_fn=lambda _: None).execute(unit, _mig_result(), _context())
+
+        assert res.passed is True
+        assert responses.calls[0].request.body == b'{"ref": "master"}'

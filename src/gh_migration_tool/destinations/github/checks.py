@@ -39,7 +39,7 @@ class GitHubActionsTriggerPostCheck(PostCheck):
         owner, repo, api_url, headers = target
         http_timeout = context.settings.http_timeout_seconds
 
-        ref = unit.branch_mapping.get("master", unit.branch_mapping.get("main", "main"))
+        ref = unit.default_branch or unit.branch_mapping.get("master", unit.branch_mapping.get("main", "main"))
         dispatch_url = f"{api_url}/repos/{owner}/{repo}/actions/workflows/{unit.github_workflow}/dispatches"
         try:
             disp_resp = self._session.post(dispatch_url, headers=headers, json={"ref": ref}, timeout=http_timeout)

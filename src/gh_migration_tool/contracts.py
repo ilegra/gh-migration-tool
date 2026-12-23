@@ -51,8 +51,6 @@ class MigrationUnit:
     repository_settings: dict[str, Any] = field(default_factory=dict)
     teams: dict[str, str] = field(default_factory=dict)
     rulesets: list[dict[str, Any]] = field(default_factory=list)
-    jenkins_job: str | None = None
-    """Deprecated: retained temporarily for JenkinsTriggerPostCheck; ignored by JenkinsJobPreCheck and wave manifest loader."""
     github_workflow: str | None = None
     lock_origin: bool = False
     """Opt-in flag to lock the origin repository before Migration (default: False)."""

@@ -121,7 +121,7 @@ flowchart LR
 | **3. GitHub Setup** | Extensible (`GitHubSetup`) | `GitHubApiSetup`, `VerifyRepoExistsGitHubSetup` | Calls `setup_wave(candidates, context)`. By default, dispatches `setup_unit()` in parallel; subclasses can override `setup_wave()` for bulk IaC/Terraform runs. |
 | **4. Migration** | Extensible (`Migrator`) | `GitSyncMigrator` | Captures `OriginSnapshot` via `git ls-remote --heads`, then executes `gh-repo-sync` (`SyncManager.execute()`) in an isolated temp directory with token masking. |
 | **4.5. Pipeline Migration (Optional)** | Extensible (`list[PipelineMigrator]`) | — *(consumer-defined)* | Executes optional mutating post-mirroring hooks (e.g., CI/CD pipeline conversion or Jenkins job reconfiguration) sequentially per unit and in parallel across units before Stage 5. |
-| **5. Post-checks** | Extensible (`list[PostCheck]`) | `SourceDriftPostCheck`, `JenkinsTriggerPostCheck`, `GitHubActionsTriggerPostCheck` | Receives both `MigrationUnit` and `MigrationStageResult` (including `origin_snapshot`). Verifies no Source Drift occurred and optionally triggers/polls downstream CI. |
+| **5. Post-checks** | Extensible (`list[PostCheck]`) | `SourceDriftPostCheck`, `JenkinsTriggerPostCheck`, `GitHubActionsTriggerPostCheck` | Receives both `MigrationUnit` and `MigrationStageResult` (including `origin_snapshot`). Verifies no Source Drift occurred, performs read-only Jenkins job state checks via `PipelineInventory`, and optionally triggers/polls GitHub Actions. |
 | **6. Inventory Update** | Core Invariant | `update_inventory()` | Calls `inventory_client.update_progress()` on the injected `InventoryClient` (such as `gh_migration_inventory_manager.Inventory`) for each verified unit to record `INVENTORY_TARGET_STATUS` in Google Sheets. |
 | **7. Migration Report** | Core Invariant | `build_wave_report()`, `ReportFormatter` | Aggregates every `UnitExecutionRecord` in manifest order into a `WaveReport` and renders `console`, `markdown`, or `json` output. |
 
@@ -290,7 +290,7 @@ Stage 6 uses `gh-migration-inventory-manager` to update the migration tracking s
 4. Set `GOOGLE_CREDENTIALS_PATH` to the path of the downloaded Service Account JSON key file (if omitted, `gh-migration-inventory-manager` falls back to Google Application Default Credentials).
 
 #### D. Jenkins CI Setup (Optional)
-Required only if you use `JenkinsJobPreCheck` (discovers all `platform == "jenkins"` jobs for each unit from `PipelineInventory` and verifies they exist and are not running) or `JenkinsTriggerPostCheck`:
+Required only if you use `JenkinsJobPreCheck` (discovers all `platform == "jenkins"` jobs for each unit from `PipelineInventory` and verifies they exist and are not running) or `JenkinsTriggerPostCheck` (strictly read-only: discovers all `platform == "jenkins"` jobs from `PipelineInventory` and verifies they exist, are enabled/buildable, and are not queued or running; never triggers builds):
 - `JENKINS_URL`, `JENKINS_USERNAME`, `JENKINS_TOKEN`.
 
 ### Environment Variables Reference
@@ -317,8 +317,8 @@ cp .env.example .env
 | `JENKINS_USERNAME` | Conditional | `None` | `JenkinsJobPreCheck`, `JenkinsTriggerPostCheck` | Jenkins username for Basic Auth. |
 | `JENKINS_TOKEN` | Conditional | `""` | `JenkinsJobPreCheck`, `JenkinsTriggerPostCheck` | Jenkins API token or Bearer token. |
 | `MAX_WORKERS` | No | `4` | `MigrationTool` | Max concurrent threads for parallel per-unit execution. |
-| `CI_POLL_INTERVAL_SECONDS` | No | `5.0` | `JenkinsTriggerPostCheck`, `GitHubActionsTriggerPostCheck` | Interval between CI status polls. |
-| `CI_POLL_TIMEOUT_SECONDS` | No | `300.0` | `JenkinsTriggerPostCheck`, `GitHubActionsTriggerPostCheck` | Max wait time for CI completion. |
+| `CI_POLL_INTERVAL_SECONDS` | No | `5.0` | `GitHubActionsTriggerPostCheck` | Interval between CI status polls. |
+| `CI_POLL_TIMEOUT_SECONDS` | No | `300.0` | `GitHubActionsTriggerPostCheck` | Max wait time for CI completion. |
 | `LOG_LEVEL` | No | `"INFO"` | CLI (`gh-migration-tool`) | Standard Python log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
 
 ### Wave Manifest Schema & Example

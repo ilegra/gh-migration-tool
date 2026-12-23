@@ -12,7 +12,6 @@ from typing import Any
 from gh_migration_tool.contracts import (
     CheckResult,
     GitHubSetup,
-    InventoryClient,
     InventoryUpdateResult,
     MigrationStageResult,
     MigrationUnit,
@@ -34,7 +33,7 @@ from gh_migration_tool.contracts import (
 from gh_migration_tool.destinations.github import GitHubApiSetup
 from gh_migration_tool.engine._concurrency import run_parallel_by_unit
 from gh_migration_tool.engine.git_sync import GitSyncMigrator, SourceDriftPostCheck
-from gh_migration_tool.engine.inventory import update_inventory
+from gh_migration_tool.engine.inventory import InventoryClient, update_inventory
 from gh_migration_tool.engine.loader import FileWaveLoader
 from gh_migration_tool.engine.report import build_wave_report
 from gh_migration_tool.origins.jenkins import JenkinsJobPreCheck

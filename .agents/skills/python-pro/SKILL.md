@@ -33,7 +33,7 @@ You are a Python expert specializing in modern, strictly typed Python 3.10–3.1
 
 ## Core Patterns for This Codebase
 
-- **Contracts & DI**: Depend on `Protocol` / `ABC` interfaces from `contracts.py` and inject collaborators (`InventoryClient`, `TokenProvider`, `OriginLock`, etc.) via constructors.
+- **Contracts & DI**: Depend on `Protocol` / `ABC` interfaces from `contracts.py` (or internal ports like `engine/inventory.py`'s `InventoryClient`) and inject collaborators (`InventoryClient`, `TokenProvider`, `OriginLock`, etc.) via constructors.
 - **Concurrency**: Use `concurrent.futures.ThreadPoolExecutor` (`engine/_concurrency.py`) with per-unit failure isolation rather than `asyncio`.
 - **HTTP Resilience**: Use shared `requests.Session` factories (`engine/_http.py`) with explicit timeouts and exponential backoff retries.
 - **Error Handling**: Catch narrow exceptions, log actionable context without secrets, and translate failures into structured stage results or explicit domain exceptions (`ValueError`, `RuntimeError`).

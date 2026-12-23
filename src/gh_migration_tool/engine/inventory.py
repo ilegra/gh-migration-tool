@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 import logging
+from typing import Any, Protocol, runtime_checkable
 
-from gh_migration_tool.contracts import InventoryClient, InventoryUpdateResult, MigrationUnit
+from gh_migration_tool.contracts import InventoryUpdateResult, MigrationUnit
 from gh_migration_tool.settings import MigrationSettings
 
 logger = logging.getLogger(__name__)
+
+
+@runtime_checkable
+class InventoryClient(Protocol):
+    """Structural contract for inventory persistence clients."""
+
+    def update_progress(self, repository_name: str, status: str, project: str | None = None) -> Any:
+        """Update the migration status for a repository in the inventory."""
 
 
 def update_inventory(

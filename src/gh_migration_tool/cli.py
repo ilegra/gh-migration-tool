@@ -9,15 +9,16 @@ import sys
 from pathlib import Path
 from typing import cast
 
-from gh_migration_inventory_manager import Inventory
+from gh_migration_inventory_manager import Inventory, PipelineInventory
 
 from gh_migration_tool.contracts import MigrationUnit, OriginLock, OriginLockResult, TokenProvider, UnitStatus, WaveContext
 from gh_migration_tool.destinations.github import GitHubAppTokenProvider
 from gh_migration_tool.engine._concurrency import run_parallel_by_unit
-from gh_migration_tool.engine.inventory import InventoryClient
+from gh_migration_tool.engine.inventory import InventoryClient, PipelineInventoryClient
 from gh_migration_tool.engine.loader import FileWaveLoader
 from gh_migration_tool.engine.report import ReportFormatter
 from gh_migration_tool.origins.bitbucket_cloud import BitbucketCloudOriginLock
+from gh_migration_tool.origins.jenkins import JenkinsJobPreCheck
 from gh_migration_tool.runner import MigrationTool
 from gh_migration_tool.settings import MigrationSettings
 
@@ -34,6 +35,14 @@ def _build_inventory_client(settings: MigrationSettings) -> InventoryClient:
     if not settings.google_spreadsheet_id.strip():
         raise ValueError("GOOGLE_SPREADSHEET_ID is not configured.")
     return cast(InventoryClient, Inventory(spreadsheet_id=settings.google_spreadsheet_id, credentials_path=settings.google_credentials_path))
+
+
+def _build_pipeline_inventory_client(settings: MigrationSettings) -> PipelineInventoryClient:
+    if not settings.google_spreadsheet_id.strip():
+        raise ValueError("GOOGLE_SPREADSHEET_ID is not configured.")
+    return cast(
+        PipelineInventoryClient, PipelineInventory(spreadsheet_id=settings.google_spreadsheet_id, credentials_path=settings.google_credentials_path)
+    )
 
 
 def _build_token_provider(settings: MigrationSettings) -> TokenProvider | None:
@@ -95,12 +104,19 @@ def main(argv: list[str] | None = None) -> int:
         settings = MigrationSettings()
         try:
             inventory_client = _build_inventory_client(settings)
+            pipeline_inventory = _build_pipeline_inventory_client(settings)
         except ValueError as exc:
             logger.error("Failed to initialize inventory client: %s", exc)
             return 1
         token_provider = _build_token_provider(settings)
         origin_lock = _build_origin_lock(args.origin_lock)
-        runner = MigrationTool(settings=settings, inventory_client=inventory_client, token_provider=token_provider, origin_lock=origin_lock)
+        runner = MigrationTool(
+            settings=settings,
+            inventory_client=inventory_client,
+            pre_checks=[JenkinsJobPreCheck(pipeline_inventory=pipeline_inventory)],
+            token_provider=token_provider,
+            origin_lock=origin_lock,
+        )
         report = runner.run(args.manifest)
 
         if args.format == "markdown":

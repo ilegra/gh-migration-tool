@@ -37,7 +37,6 @@ from gh_migration_tool.engine.git_sync import GitSyncMigrator, SourceDriftPostCh
 from gh_migration_tool.engine.inventory import InventoryClient, is_unit_already_migrated, update_inventory
 from gh_migration_tool.engine.loader import FileWaveLoader
 from gh_migration_tool.engine.report import build_wave_report
-from gh_migration_tool.origins.jenkins import JenkinsJobPreCheck
 from gh_migration_tool.settings import MigrationSettings
 
 logger = logging.getLogger(__name__)
@@ -60,7 +59,7 @@ class UnitRunner:
         if inventory_client is None:
             raise ValueError("inventory_client must be provided via dependency injection.")
         self.settings = settings
-        self.pre_checks: list[PreCheck] = list(pre_checks) if pre_checks is not None else [JenkinsJobPreCheck()]
+        self.pre_checks: list[PreCheck] = list(pre_checks) if pre_checks is not None else []
         self.github_setup: GitHubSetup = github_setup or GitHubApiSetup()
         self.migrator: Migrator = migrator or GitSyncMigrator()
         self.post_checks: list[PostCheck] = list(post_checks) if post_checks is not None else [SourceDriftPostCheck()]

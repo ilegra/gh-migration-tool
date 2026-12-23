@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -14,18 +15,30 @@ from gh_migration_tool.origins.jenkins.checks import JenkinsJobPreCheck, Jenkins
 from gh_migration_tool.settings import MigrationSettings
 
 JOB_API_URL = "https://jenkins.example.com/job/team/job/service-a/api/json"
+SECOND_JOB_API_URL = "https://jenkins.example.com/job/team/job/service-a-deploy/api/json"
 LAST_BUILD_API_URL = "https://jenkins.example.com/job/team/job/service-a/lastBuild/api/json"
 CRUMB_API_URL = "https://jenkins.example.com/crumbIssuer/api/json"
 BUILD_TRIGGER_URL = "https://jenkins.example.com/job/team/job/service-a/build"
 
 
-def _unit(jenkins_job: str | None = "team/service-a") -> MigrationUnit:
+def _unit(jenkins_job: str | None = "team/service-a", project: str | None = "team") -> MigrationUnit:
     return MigrationUnit(
         name="service-a",
+        project=project,
         origin_url="https://dev.azure.com/org/p/_git/service-a",
         destination_url="https://github.com/org/service-a.git",
         jenkins_job=jenkins_job,
     )
+
+
+def _pipeline_inventory(records: list[SimpleNamespace]) -> MagicMock:
+    inv = MagicMock()
+    inv.get_pipelines_for_repository.return_value = records
+    return inv
+
+
+def _jenkins_record(workflow_id: str, platform: str = "jenkins") -> SimpleNamespace:
+    return SimpleNamespace(workflow_id=workflow_id, platform=platform)
 
 
 def _context(jenkins_url: str = "https://jenkins.example.com", poll_timeout: float = 0.2) -> WaveContext:
@@ -41,10 +54,6 @@ def _mig_result() -> MigrationStageResult:
     )
 
 
-def _mock_green_job() -> None:
-    responses.add(responses.GET, JOB_API_URL, json={"buildable": True, "inQueue": False, "color": "blue"}, status=200)
-
-
 class TestBuildJenkinsHeaders:
     def test_given_token_without_username_when_building_jenkins_headers_then_returns_bearer_header(self) -> None:
         headers = build_jenkins_headers(username=None, token="api-token")
@@ -58,157 +67,168 @@ class TestBuildJenkinsHeaders:
 
 
 class TestJenkinsJobPreCheck:
-    @responses.activate
-    def test_given_successful_jenkins_build_when_executing_pre_check_then_passes(self) -> None:
-        _mock_green_job()
-        responses.add(responses.GET, LAST_BUILD_API_URL, json={"building": False, "result": "SUCCESS"}, status=200)
+    def test_given_none_pipeline_inventory_when_initializing_pre_check_then_raises_value_error(self) -> None:
+        with pytest.raises(ValueError, match="pipeline_inventory"):
+            JenkinsJobPreCheck(pipeline_inventory=None)  # type: ignore[arg-type]
 
-        res = JenkinsJobPreCheck().execute(_unit(), _context())
+    def test_given_no_jenkins_records_in_inventory_when_executing_pre_check_then_skips_and_passes(self) -> None:
+        inv = _pipeline_inventory([_jenkins_record("ci.yml", platform="github")])
 
-        assert res.check_name == "jenkins_job_pre_check"
-        assert res.passed is True
-        assert "succeeded" in res.message
-        assert res.details == {"color": "blue", "result": "SUCCESS"}
-
-    @responses.activate
-    def test_given_disabled_jenkins_job_by_buildable_false_when_executing_pre_check_then_fails(self) -> None:
-        responses.add(responses.GET, JOB_API_URL, json={"buildable": False, "inQueue": False, "color": "blue"}, status=200)
-
-        res = JenkinsJobPreCheck().execute(_unit(), _context())
-
-        assert res.check_name == "jenkins_job_pre_check"
-        assert res.passed is False
-        assert "disabled" in res.message
-        assert res.details == {"buildable": False, "color": "blue"}
-
-    @responses.activate
-    def test_given_disabled_jenkins_job_by_color_when_executing_pre_check_then_fails(self) -> None:
-        responses.add(responses.GET, JOB_API_URL, json={"buildable": True, "inQueue": False, "color": "disabled"}, status=200)
-
-        res = JenkinsJobPreCheck().execute(_unit(), _context())
-
-        assert res.check_name == "jenkins_job_pre_check"
-        assert res.passed is False
-        assert "disabled" in res.message
-        assert res.details == {"buildable": True, "color": "disabled"}
-
-    @responses.activate
-    def test_given_queued_jenkins_job_when_executing_pre_check_then_fails(self) -> None:
-        responses.add(responses.GET, JOB_API_URL, json={"buildable": True, "inQueue": True, "color": "blue"}, status=200)
-
-        res = JenkinsJobPreCheck().execute(_unit(), _context())
-
-        assert res.check_name == "jenkins_job_pre_check"
-        assert res.passed is False
-        assert "queued or running" in res.message
-        assert res.details == {"in_queue": True, "building": False, "color": "blue"}
-
-    @responses.activate
-    def test_given_animating_jenkins_job_when_executing_pre_check_then_fails(self) -> None:
-        responses.add(responses.GET, JOB_API_URL, json={"buildable": True, "inQueue": False, "color": "blue_anime"}, status=200)
-
-        res = JenkinsJobPreCheck().execute(_unit(), _context())
-
-        assert res.check_name == "jenkins_job_pre_check"
-        assert res.passed is False
-        assert "queued or running" in res.message
-        assert res.details == {"in_queue": False, "building": True, "color": "blue_anime"}
-
-    @pytest.mark.parametrize("color", ["red", "yellow", "aborted", "notbuilt"])
-    @responses.activate
-    def test_given_non_green_jenkins_job_color_when_executing_pre_check_then_fails(self, color: str) -> None:
-        responses.add(responses.GET, JOB_API_URL, json={"buildable": True, "inQueue": False, "color": color}, status=200)
-
-        res = JenkinsJobPreCheck().execute(_unit(), _context())
-
-        assert res.check_name == "jenkins_job_pre_check"
-        assert res.passed is False
-        assert "not green" in res.message
-        assert res.details == {"color": color, "result": None}
-
-    @responses.activate
-    def test_given_failed_jenkins_build_when_executing_pre_check_then_fails(self) -> None:
-        _mock_green_job()
-        responses.add(responses.GET, LAST_BUILD_API_URL, json={"building": False, "result": "FAILURE"}, status=200)
-
-        res = JenkinsJobPreCheck().execute(_unit(), _context())
-
-        assert res.check_name == "jenkins_job_pre_check"
-        assert res.passed is False
-        assert "FAILURE" in res.message
-        assert res.details == {"color": "blue", "result": "FAILURE"}
-
-    @responses.activate
-    def test_given_in_progress_jenkins_build_when_executing_pre_check_then_fails(self) -> None:
-        _mock_green_job()
-        responses.add(responses.GET, LAST_BUILD_API_URL, json={"building": True, "result": None}, status=200)
-
-        res = JenkinsJobPreCheck().execute(_unit(), _context())
-
-        assert res.check_name == "jenkins_job_pre_check"
-        assert res.passed is False
-        assert "currently building" in res.message
-        assert res.details == {"in_queue": False, "building": True, "color": "blue", "result": None}
-
-    @responses.activate
-    def test_given_http_404_from_jenkins_job_api_when_executing_pre_check_then_fails(self) -> None:
-        responses.add(responses.GET, JOB_API_URL, status=404)
-
-        res = JenkinsJobPreCheck().execute(_unit(), _context())
-
-        assert res.check_name == "jenkins_job_pre_check"
-        assert res.passed is False
-        assert "HTTP 404" in res.message
-        assert res.details == {"status_code": 404}
-
-    @responses.activate
-    def test_given_http_404_from_jenkins_last_build_when_executing_pre_check_then_fails(self) -> None:
-        _mock_green_job()
-        responses.add(responses.GET, LAST_BUILD_API_URL, status=404)
-
-        res = JenkinsJobPreCheck().execute(_unit(), _context())
-
-        assert res.check_name == "jenkins_job_pre_check"
-        assert res.passed is False
-        assert "HTTP 404" in res.message
-        assert res.details == {"status_code": 404}
-
-    @responses.activate
-    def test_given_http_500_from_jenkins_when_executing_pre_check_then_retries_and_fails(self) -> None:
-        responses.add(responses.GET, JOB_API_URL, status=500)
-
-        res = JenkinsJobPreCheck().execute(_unit(), _context())
-
-        assert res.check_name == "jenkins_job_pre_check"
-        assert res.passed is False
-        assert "500 error responses" in res.message
-        assert res.details == {}
-
-    def test_given_network_error_when_executing_pre_check_then_returns_failed_result(self) -> None:
-        session = MagicMock()
-        session.get.side_effect = requests.ConnectionError("timeout")
-
-        res = JenkinsJobPreCheck(session=session).execute(_unit(), _context())
-
-        assert res.check_name == "jenkins_job_pre_check"
-        assert res.passed is False
-        assert "timeout" in res.message
-        assert res.details == {}
-
-    def test_given_missing_jenkins_url_when_executing_pre_check_then_returns_failed_result(self) -> None:
-        res = JenkinsJobPreCheck().execute(_unit(), _context(jenkins_url=""))
-
-        assert res.check_name == "jenkins_job_pre_check"
-        assert res.passed is False
-        assert "JENKINS_URL" in res.message
-        assert res.details == {}
-
-    def test_given_no_jenkins_job_configured_when_executing_pre_check_then_passes(self) -> None:
-        res = JenkinsJobPreCheck().execute(_unit(jenkins_job=None), _context())
+        res = JenkinsJobPreCheck(pipeline_inventory=inv).execute(_unit(), _context())
 
         assert res.check_name == "jenkins_job_pre_check"
         assert res.passed is True
         assert "skipping" in res.message
+        assert res.details == {}
+        inv.get_pipelines_for_repository.assert_called_once_with(project_slug="team", repo_slug="service-a")
+
+    def test_given_missing_project_on_unit_when_querying_pipeline_inventory_then_passes_empty_project_slug(self) -> None:
+        inv = _pipeline_inventory([])
+
+        res = JenkinsJobPreCheck(pipeline_inventory=inv).execute(_unit(project=None), _context())
+
+        assert res.check_name == "jenkins_job_pre_check"
+        assert res.passed is True
+        inv.get_pipelines_for_repository.assert_called_once_with(project_slug="", repo_slug="service-a")
+
+    def test_given_pipeline_inventory_error_when_executing_pre_check_then_returns_failed_result(self) -> None:
+        inv = MagicMock()
+        inv.get_pipelines_for_repository.side_effect = RuntimeError("sheet unavailable")
+
+        res = JenkinsJobPreCheck(pipeline_inventory=inv).execute(_unit(), _context())
+
+        assert res.check_name == "jenkins_job_pre_check"
+        assert res.passed is False
+        assert "sheet unavailable" in res.message
+        assert res.details == {}
+
+    @responses.activate
+    def test_given_multiple_idle_jenkins_jobs_when_executing_pre_check_then_passes_read_only(self) -> None:
+        inv = _pipeline_inventory(
+            [
+                _jenkins_record("team/service-a"),
+                _jenkins_record("team/service-a"),  # duplicate ignored
+                _jenkins_record("team/service-a-deploy"),
+                _jenkins_record("ci.yml", platform="github"),
+            ]
+        )
+        responses.add(responses.GET, JOB_API_URL, json={"buildable": True, "inQueue": False, "color": "blue"}, status=200)
+        responses.add(responses.GET, SECOND_JOB_API_URL, json={"buildable": True, "inQueue": False, "color": "red"}, status=200)
+
+        res = JenkinsJobPreCheck(pipeline_inventory=inv).execute(_unit(), _context())
+
+        assert res.check_name == "jenkins_job_pre_check"
+        assert res.passed is True
+        assert "All 2 Jenkins job(s) exist and are idle." == res.message
+        assert len(responses.calls) == 2
+        assert all(call.request.method == "GET" for call in responses.calls)
+        assert len(res.details["jobs"]) == 2
+        assert res.details["jobs"][0]["job"] == "team/service-a"
+        assert res.details["jobs"][0]["passed"] is True
+        assert res.details["jobs"][1]["job"] == "team/service-a-deploy"
+        assert res.details["jobs"][1]["passed"] is True
+
+    @responses.activate
+    def test_given_disabled_jenkins_job_when_executing_pre_check_then_passes(self) -> None:
+        inv = _pipeline_inventory([_jenkins_record("team/service-a")])
+        responses.add(responses.GET, JOB_API_URL, json={"buildable": False, "inQueue": False, "color": "disabled"}, status=200)
+
+        res = JenkinsJobPreCheck(pipeline_inventory=inv).execute(_unit(), _context())
+
+        assert res.check_name == "jenkins_job_pre_check"
+        assert res.passed is True
+        assert res.details["jobs"][0]["job"] == "team/service-a"
+        assert res.details["jobs"][0]["passed"] is True
+        assert res.details["jobs"][0]["color"] == "disabled"
+
+    @pytest.mark.parametrize("color", ["red", "yellow", "aborted", "notbuilt"])
+    @responses.activate
+    def test_given_non_green_idle_jenkins_job_when_executing_pre_check_then_passes(self, color: str) -> None:
+        inv = _pipeline_inventory([_jenkins_record("team/service-a")])
+        responses.add(responses.GET, JOB_API_URL, json={"buildable": True, "inQueue": False, "color": color}, status=200)
+
+        res = JenkinsJobPreCheck(pipeline_inventory=inv).execute(_unit(), _context())
+
+        assert res.check_name == "jenkins_job_pre_check"
+        assert res.passed is True
+        assert res.details["jobs"][0]["color"] == color
+
+    @responses.activate
+    def test_given_queued_jenkins_job_when_executing_pre_check_then_fails(self) -> None:
+        inv = _pipeline_inventory([_jenkins_record("team/service-a")])
+        responses.add(responses.GET, JOB_API_URL, json={"buildable": True, "inQueue": True, "color": "blue"}, status=200)
+
+        res = JenkinsJobPreCheck(pipeline_inventory=inv).execute(_unit(), _context())
+
+        assert res.check_name == "jenkins_job_pre_check"
+        assert res.passed is False
+        assert "queued or running" in res.message
+        assert res.details["jobs"][0]["in_queue"] is True
+        assert res.details["jobs"][0]["passed"] is False
+
+    @responses.activate
+    def test_given_animating_jenkins_job_when_executing_pre_check_then_fails(self) -> None:
+        inv = _pipeline_inventory([_jenkins_record("team/service-a")])
+        responses.add(responses.GET, JOB_API_URL, json={"buildable": True, "inQueue": False, "color": "blue_anime"}, status=200)
+
+        res = JenkinsJobPreCheck(pipeline_inventory=inv).execute(_unit(), _context())
+
+        assert res.check_name == "jenkins_job_pre_check"
+        assert res.passed is False
+        assert "queued or running" in res.message
+        assert res.details["jobs"][0]["building"] is True
+        assert res.details["jobs"][0]["passed"] is False
+
+    @responses.activate
+    def test_given_mixed_missing_and_running_jobs_when_executing_pre_check_then_reports_all_failures(self) -> None:
+        inv = _pipeline_inventory([_jenkins_record("team/service-a"), _jenkins_record("team/service-a-deploy")])
+        responses.add(responses.GET, JOB_API_URL, status=404)
+        responses.add(responses.GET, SECOND_JOB_API_URL, json={"buildable": True, "inQueue": False, "color": "red_anime"}, status=200)
+
+        res = JenkinsJobPreCheck(pipeline_inventory=inv).execute(_unit(), _context())
+
+        assert res.check_name == "jenkins_job_pre_check"
+        assert res.passed is False
+        assert "does not exist (HTTP 404)" in res.message
+        assert "queued or running" in res.message
+        assert len(res.details["jobs"]) == 2
+        assert res.details["jobs"][0]["status_code"] == 404
+        assert res.details["jobs"][0]["passed"] is False
+        assert res.details["jobs"][1]["building"] is True
+        assert res.details["jobs"][1]["passed"] is False
+
+    @responses.activate
+    def test_given_http_500_from_jenkins_when_executing_pre_check_then_retries_and_fails(self) -> None:
+        inv = _pipeline_inventory([_jenkins_record("team/service-a")])
+        responses.add(responses.GET, JOB_API_URL, status=500)
+
+        res = JenkinsJobPreCheck(pipeline_inventory=inv).execute(_unit(), _context())
+
+        assert res.check_name == "jenkins_job_pre_check"
+        assert res.passed is False
+        assert "500 error responses" in res.message
+        assert res.details["jobs"][0]["passed"] is False
+
+    def test_given_network_error_when_executing_pre_check_then_returns_failed_result(self) -> None:
+        inv = _pipeline_inventory([_jenkins_record("team/service-a")])
+        session = MagicMock()
+        session.get.side_effect = requests.ConnectionError("timeout")
+
+        res = JenkinsJobPreCheck(pipeline_inventory=inv, session=session).execute(_unit(), _context())
+
+        assert res.check_name == "jenkins_job_pre_check"
+        assert res.passed is False
+        assert "timeout" in res.message
+        assert res.details["jobs"][0]["passed"] is False
+
+    def test_given_missing_jenkins_url_when_jobs_exist_then_returns_failed_result(self) -> None:
+        inv = _pipeline_inventory([_jenkins_record("team/service-a")])
+
+        res = JenkinsJobPreCheck(pipeline_inventory=inv).execute(_unit(), _context(jenkins_url=""))
+
+        assert res.check_name == "jenkins_job_pre_check"
+        assert res.passed is False
+        assert "JENKINS_URL" in res.message
         assert res.details == {}
 
 

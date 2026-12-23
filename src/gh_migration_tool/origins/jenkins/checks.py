@@ -14,6 +14,7 @@ import requests
 
 from gh_migration_tool.contracts import CheckResult, MigrationStageResult, MigrationUnit, PostCheck, PreCheck, WaveContext
 from gh_migration_tool.engine._http import build_http_session
+from gh_migration_tool.engine.inventory import PipelineInventoryClient
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +23,7 @@ JENKINS_COLOR_DISABLED_PREFIX = "disabled"
 JENKINS_COLOR_RUNNING_SUFFIX = "_anime"
 JENKINS_BUILD_RESULT_SUCCESS = "SUCCESS"
 JENKINS_TRIGGER_SUCCESS_STATUSES = (HTTPStatus.OK, HTTPStatus.CREATED, HTTPStatus.ACCEPTED)
+JENKINS_PLATFORM_NAME = "jenkins"
 
 
 def build_jenkins_headers(username: str | None, token: str) -> dict[str, str]:
@@ -40,10 +42,30 @@ def format_jenkins_job_path(job_name: str) -> str:
     return "/".join(f"job/{urllib.parse.quote(part)}" for part in parts)
 
 
-class JenkinsJobPreCheck(PreCheck):
-    """Verifies that a Migration Unit's Jenkins job is enabled, idle, and green."""
+def _get_jenkins_job_names(unit: MigrationUnit, pipeline_inventory: PipelineInventoryClient) -> list[str]:
+    """Return deduplicated Jenkins workflow IDs associated with unit from pipeline_inventory."""
+    records = pipeline_inventory.get_pipelines_for_repository(project_slug=unit.project or "", repo_slug=unit.name)
+    seen: set[str] = set()
+    job_names: list[str] = []
+    for record in records:
+        platform = str(getattr(record, "platform", "")).strip().lower()
+        if platform != JENKINS_PLATFORM_NAME:
+            continue
+        raw_id = getattr(record, "workflow_id", None)
+        job_name = str(raw_id).strip() if raw_id is not None else ""
+        if job_name and job_name not in seen:
+            seen.add(job_name)
+            job_names.append(job_name)
+    return job_names
 
-    def __init__(self, session: requests.Session | None = None) -> None:
+
+class JenkinsJobPreCheck(PreCheck):
+    """Verifies that all Jenkins jobs for a Migration Unit exist and are not running."""
+
+    def __init__(self, pipeline_inventory: PipelineInventoryClient, session: requests.Session | None = None) -> None:
+        if pipeline_inventory is None:
+            raise ValueError("pipeline_inventory must be provided via dependency injection.")
+        self._pipeline_inventory = pipeline_inventory
         self._session = session or build_http_session(allowed_methods={"GET"})
 
     @property
@@ -51,101 +73,78 @@ class JenkinsJobPreCheck(PreCheck):
         """Human-readable identifier for this Pre-check."""
         return "jenkins_job_pre_check"
 
-    def _fetch_json(self, url: str, headers: dict[str, str], timeout: float, unit_name: str) -> tuple[dict[str, Any] | None, CheckResult | None]:
+    def _check_single_job(self, job_name: str, jenkins_url: str, headers: dict[str, str], timeout: float, unit_name: str) -> dict[str, Any]:
+        job_path = format_jenkins_job_path(job_name)
+        job_api_url = f"{jenkins_url}/{job_path}/api/json"
         try:
-            response = self._session.get(url, headers=headers, timeout=timeout)
+            response = self._session.get(job_api_url, headers=headers, timeout=timeout)
         except requests.RequestException as exc:
-            logger.error("Jenkins pre-check request failed for unit '%s': %s", unit_name, exc)
-            return None, CheckResult(check_name=self.name, passed=False, message=f"Jenkins request failed: {exc}")
+            logger.error("Jenkins pre-check request failed for unit '%s' job '%s': %s", unit_name, job_name, exc)
+            return {"job": job_name, "passed": False, "message": f"Jenkins job '{job_name}': request failed: {exc}"}
 
         if response.status_code != HTTPStatus.OK:
-            return None, CheckResult(
-                check_name=self.name,
-                passed=False,
-                message=f"Jenkins API returned HTTP {response.status_code}.",
-                details={"status_code": response.status_code},
-            )
+            return {
+                "job": job_name,
+                "passed": False,
+                "status_code": response.status_code,
+                "message": (
+                    f"Jenkins job '{job_name}' does not exist (HTTP {response.status_code})."
+                    if response.status_code == HTTPStatus.NOT_FOUND
+                    else f"Jenkins job '{job_name}': API returned HTTP {response.status_code}."
+                ),
+            }
 
-        payload: dict[str, Any] = response.json()
-        return payload, None
+        job_data: dict[str, Any] = response.json()
+        in_queue = bool(job_data.get("inQueue", False))
+        raw_color = job_data.get("color")
+        color = raw_color if isinstance(raw_color, str) else ""
+        is_animating = color.endswith(JENKINS_COLOR_RUNNING_SUFFIX)
+
+        if in_queue or is_animating:
+            return {
+                "job": job_name,
+                "passed": False,
+                "in_queue": in_queue,
+                "building": is_animating,
+                "color": raw_color,
+                "message": f"Jenkins job '{job_name}' is currently queued or running.",
+            }
+
+        return {
+            "job": job_name,
+            "passed": True,
+            "in_queue": in_queue,
+            "building": is_animating,
+            "color": raw_color,
+            "message": f"Jenkins job '{job_name}' exists and is idle.",
+        }
 
     def execute(self, unit: MigrationUnit, context: WaveContext) -> CheckResult:
-        """Check that unit.jenkins_job is enabled, not running/queued, and green."""
-        if not unit.jenkins_job or not unit.jenkins_job.strip():
-            return CheckResult(check_name=self.name, passed=True, message="No jenkins_job configured; skipping Jenkins pre-check.")
+        """Check that every Jenkins job for unit in PipelineInventory exists and is not running."""
+        try:
+            job_names = _get_jenkins_job_names(unit, self._pipeline_inventory)
+        except Exception as exc:
+            logger.error("Failed to query pipeline inventory for unit '%s': %s", unit.name, exc)
+            return CheckResult(check_name=self.name, passed=False, message=f"Failed to query pipeline inventory: {exc}")
+
+        if not job_names:
+            return CheckResult(check_name=self.name, passed=True, message="No Jenkins jobs found in pipeline inventory; skipping Jenkins pre-check.")
 
         jenkins_url = context.settings.jenkins_url.strip().rstrip("/")
         if not jenkins_url:
             return CheckResult(check_name=self.name, passed=False, message="JENKINS_URL is not configured.")
 
-        job_path = format_jenkins_job_path(unit.jenkins_job)
         headers = build_jenkins_headers(context.settings.jenkins_username, context.settings.jenkins_token)
         timeout = context.settings.http_timeout_seconds
 
-        job_api_url = f"{jenkins_url}/{job_path}/api/json"
-        job_data, error_result = self._fetch_json(job_api_url, headers, timeout, unit.name)
-        if error_result is not None or job_data is None:
-            return error_result or CheckResult(check_name=self.name, passed=False, message="Jenkins job metadata response was empty.")
-
-        buildable = job_data.get("buildable")
-        in_queue = bool(job_data.get("inQueue", False))
-        raw_color = job_data.get("color")
-        color = raw_color if isinstance(raw_color, str) else ""
-
-        if buildable is False or color.startswith(JENKINS_COLOR_DISABLED_PREFIX):
-            return CheckResult(
-                check_name=self.name,
-                passed=False,
-                message=f"Jenkins job '{unit.jenkins_job}' is disabled.",
-                details={"buildable": buildable, "color": raw_color},
-            )
-
-        is_animating = color.endswith(JENKINS_COLOR_RUNNING_SUFFIX)
-        if in_queue or is_animating:
-            return CheckResult(
-                check_name=self.name,
-                passed=False,
-                message=(f"Jenkins job '{unit.jenkins_job}' is currently queued or running."),
-                details={"in_queue": in_queue, "building": is_animating, "color": raw_color},
-            )
-
-        if color != JENKINS_COLOR_GREEN:
-            return CheckResult(
-                check_name=self.name,
-                passed=False,
-                message=(f"Jenkins job '{unit.jenkins_job}' is not green (color='{raw_color}')."),
-                details={"color": raw_color, "result": None},
-            )
-
-        last_build_url = f"{jenkins_url}/{job_path}/lastBuild/api/json"
-        build_data, error_result = self._fetch_json(last_build_url, headers, timeout, unit.name)
-        if error_result is not None or build_data is None:
-            return error_result or CheckResult(check_name=self.name, passed=False, message="Jenkins lastBuild response was empty.")
-
-        building = bool(build_data.get("building", False))
-        result = build_data.get("result")
-
-        if building:
-            return CheckResult(
-                check_name=self.name,
-                passed=False,
-                message=f"Jenkins job '{unit.jenkins_job}' is currently building.",
-                details={"in_queue": in_queue, "building": True, "color": raw_color, "result": result},
-            )
-
-        if result == JENKINS_BUILD_RESULT_SUCCESS:
-            return CheckResult(
-                check_name=self.name,
-                passed=True,
-                message=f"Latest Jenkins build for '{unit.jenkins_job}' succeeded.",
-                details={"color": raw_color, "result": result},
-            )
+        job_results = [self._check_single_job(job_name, jenkins_url, headers, timeout, unit.name) for job_name in job_names]
+        failures = [res for res in job_results if not res["passed"]]
+        if failures:
+            summary = "; ".join(res["message"] for res in failures)
+            return CheckResult(check_name=self.name, passed=False, message=summary, details={"jobs": job_results})
 
         return CheckResult(
-            check_name=self.name,
-            passed=False,
-            message=(f"Latest Jenkins build for '{unit.jenkins_job}' has status '{result}'."),
-            details={"color": raw_color, "result": result},
+            check_name=self.name, passed=True, message=f"All {len(job_results)} Jenkins job(s) exist and are idle.", details={"jobs": job_results}
         )
 
 

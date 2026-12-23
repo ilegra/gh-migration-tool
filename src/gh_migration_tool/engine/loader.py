@@ -123,7 +123,6 @@ class FileWaveLoader(WaveLoader):
             repository_settings=repository_settings,
             teams=dict(raw.get("teams") or {}),
             rulesets=list(raw.get("rulesets") or []),
-            jenkins_job=raw.get("jenkins_job"),
             github_workflow=raw.get("github_workflow"),
             lock_origin=lock_origin,
             metadata=dict(raw.get("metadata") or {}),

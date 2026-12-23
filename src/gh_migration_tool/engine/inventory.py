@@ -23,6 +23,14 @@ class InventoryClient(Protocol):
         """Update the migration status for a repository in the inventory."""
 
 
+@runtime_checkable
+class PipelineInventoryClient(Protocol):
+    """Structural contract for pipeline/workflow inventory clients."""
+
+    def get_pipelines_for_repository(self, project_slug: str, repo_slug: str) -> list[Any]:
+        """Return all pipeline records associated with the given project and repository."""
+
+
 def is_unit_already_migrated(unit: MigrationUnit, settings: MigrationSettings, inventory_client: InventoryClient) -> bool:
     """Return True if the unit is already marked at settings.inventory_target_status.
 

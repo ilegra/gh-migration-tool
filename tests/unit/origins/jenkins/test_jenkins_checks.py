@@ -37,10 +37,8 @@ def _jenkins_record(workflow_id: str, platform: str = "jenkins") -> SimpleNamesp
     return SimpleNamespace(workflow_id=workflow_id, platform=platform)
 
 
-def _context(jenkins_url: str = "https://jenkins.example.com", poll_timeout: float = 0.2) -> WaveContext:
-    settings = MigrationSettings(
-        JENKINS_URL=jenkins_url, JENKINS_USERNAME="bot", JENKINS_TOKEN="tok", CI_POLL_INTERVAL_SECONDS=0.0, CI_POLL_TIMEOUT_SECONDS=poll_timeout
-    )
+def _context(jenkins_url: str = "https://jenkins.example.com") -> WaveContext:
+    settings = MigrationSettings(JENKINS_URL=jenkins_url, JENKINS_USERNAME="bot", JENKINS_TOKEN="tok")
     return WaveContext(settings=settings)
 
 

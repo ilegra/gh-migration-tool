@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock
 
 import pytest
+from gh_migration_inventory_manager import MigrationStatus
 
 from gh_migration_tool.contracts import (
     CheckResult,
@@ -388,6 +390,7 @@ class TestUnitRunner:
         post_check.name = "stub_post"
         post_check.execute.return_value = CheckResult("stub_post", True)
         inventory = MagicMock()
+        inventory.get_repository.return_value = None
 
         manager = MagicMock()
         manager.attach_mock(github_setup, "github_setup")
@@ -410,6 +413,7 @@ class TestUnitRunner:
 
         assert record.status == UnitStatus.SUCCEEDED
         assert [c[0] for c in manager.mock_calls] == [
+            "inventory.get_repository",
             "github_setup.setup_unit",
             "origin_lock.lock",
             "migrator.migrate",
@@ -551,6 +555,7 @@ class TestUnitRunner:
         origin_lock.lock.return_value = OriginLockResult(unit_name="repo-a", passed=True, lock_name="bb-lock")
         origin_lock.unlock.return_value = OriginLockResult(unit_name="repo-a", passed=True, lock_name="bb-lock")
         inventory = MagicMock()
+        inventory.get_repository.return_value = None
         inventory.update_progress.side_effect = RuntimeError("sheets down")
 
         manager = MagicMock()
@@ -567,6 +572,7 @@ class TestUnitRunner:
         assert record.origin_unlock_result is not None and record.origin_unlock_result.passed is True
         assert [r.migrator_name for r in record.pipeline_rollbacks] == ["pm2", "pm1"]
         assert [c[0] for c in manager.mock_calls] == [
+            "inventory.get_repository",
             "origin_lock.lock",
             "pm1.execute",
             "pm2.execute",
@@ -633,3 +639,89 @@ class TestUnitRunner:
         assert record.status == UnitStatus.INVENTORY_UPDATE_FAILED
         assert "Rollback failed: unlock timeout" in record.error_summary
         assert "Pipeline rollback failed (pm1)" in record.error_summary
+
+    def test_given_already_migrated_unit_when_running_unit_then_skips_all_stages_and_returns_skipped_record(self) -> None:
+        pre_check = MagicMock(spec=PreCheck)
+        pre_check.name = "stub_pre"
+        github_setup = MagicMock(spec=GitHubSetup)
+        origin_lock = MagicMock(spec=OriginLock)
+        origin_lock.name = "bb-lock"
+        migrator = MagicMock(spec=Migrator)
+        pm1 = MagicMock(spec=PipelineMigrator)
+        pm1.name = "pm1"
+        post_check = MagicMock(spec=PostCheck)
+        post_check.name = "stub_post"
+        inventory = MagicMock()
+        inventory.get_repository.return_value = SimpleNamespace(migration_status=MigrationStatus.MIGRATED)
+        runner = _make_runner(
+            inventory_client=inventory,
+            pre_checks=[pre_check],
+            github_setup=github_setup,
+            origin_lock=origin_lock,
+            migrator=migrator,
+            pipeline_migrators=[pm1],
+            post_checks=[post_check],
+        )
+
+        record = runner.run(_unit("repo-migrated"), _context())
+
+        assert record.status == UnitStatus.SKIPPED
+        assert record.error_summary == ""
+        assert record.pre_checks == []
+        assert record.setup_result is None
+        assert record.origin_lock_result is None
+        assert record.migration_result is None
+        assert record.pipeline_migrations == []
+        assert record.post_checks == []
+        assert record.inventory_result is not None
+        assert record.inventory_result.unit_name == "repo-migrated"
+        assert record.inventory_result.passed is True
+        assert record.inventory_result.target_status == "migrated"
+        assert "migrated" in record.inventory_result.message
+        inventory.get_repository.assert_called_once_with(repository_name="repo-migrated", project=None)
+        pre_check.execute.assert_not_called()
+        github_setup.setup_unit.assert_not_called()
+        origin_lock.lock.assert_not_called()
+        migrator.migrate.assert_not_called()
+        pm1.execute.assert_not_called()
+        post_check.execute.assert_not_called()
+        inventory.update_progress.assert_not_called()
+
+    def test_given_failed_previous_unit_not_marked_migrated_when_running_unit_then_runs_all_stages_normally(self) -> None:
+        inventory = MagicMock()
+        inventory.get_repository.return_value = SimpleNamespace(migration_status=MigrationStatus.WAITTING)
+        runner = _make_runner(inventory_client=inventory)
+
+        record = runner.run(_unit("repo-retry"), _context())
+
+        assert record.status == UnitStatus.SUCCEEDED
+        assert record.inventory_result is not None and record.inventory_result.passed is True
+        inventory.get_repository.assert_called_once_with(repository_name="repo-retry", project=None)
+        inventory.update_progress.assert_called_once()
+
+    def test_given_inventory_check_exception_when_running_unit_then_fails_closed_with_inventory_check_failed(self) -> None:
+        pre_check = MagicMock(spec=PreCheck)
+        pre_check.name = "stub_pre"
+        github_setup = MagicMock(spec=GitHubSetup)
+        migrator = MagicMock(spec=Migrator)
+        post_check = MagicMock(spec=PostCheck)
+        post_check.name = "stub_post"
+        inventory = MagicMock()
+        inventory.get_repository.side_effect = RuntimeError("Sheets API 503")
+        runner = _make_runner(
+            inventory_client=inventory, pre_checks=[pre_check], github_setup=github_setup, migrator=migrator, post_checks=[post_check]
+        )
+
+        record = runner.run(_unit("repo-err"), _context())
+
+        assert record.status == UnitStatus.INVENTORY_CHECK_FAILED
+        assert "Sheets API 503" in record.error_summary
+        assert record.pre_checks == []
+        assert record.setup_result is None
+        assert record.migration_result is None
+        assert record.post_checks == []
+        pre_check.execute.assert_not_called()
+        github_setup.setup_unit.assert_not_called()
+        migrator.migrate.assert_not_called()
+        post_check.execute.assert_not_called()
+        inventory.update_progress.assert_not_called()

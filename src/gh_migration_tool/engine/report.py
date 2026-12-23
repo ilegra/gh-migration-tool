@@ -18,6 +18,14 @@ def build_wave_report(started_at: datetime, finished_at: datetime, records: list
     return WaveReport(started_at=started_at, finished_at=finished_at, total_units=len(records), status_counts=counts, records=records)
 
 
+def _record_summary(rec: UnitExecutionRecord) -> str:
+    if rec.error_summary:
+        return rec.error_summary
+    if rec.status == UnitStatus.SKIPPED and rec.inventory_result is not None:
+        return rec.inventory_result.message
+    return ""
+
+
 class ReportFormatter:
     """Formats a WaveReport into Markdown, JSON, or Console text."""
 
@@ -39,7 +47,7 @@ class ReportFormatter:
 
         lines.extend(["", "## Unit Details", "", "| Unit | Status | Missing Teams | Error Summary |", "| :--- | :--- | :--- | :--- |"])
         for rec in report.records:
-            err = rec.error_summary.replace("\n", " ").replace("|", "\\|")
+            err = _record_summary(rec).replace("\n", " ").replace("|", "\\|")
             missing_teams = (
                 ", ".join(f"`{team}`" for team in rec.setup_result.missing_teams) if rec.setup_result and rec.setup_result.missing_teams else "—"
             )
@@ -78,8 +86,9 @@ class ReportFormatter:
             parts: list[str] = []
             if rec.setup_result and rec.setup_result.missing_teams:
                 parts.append(f"missing teams: {', '.join(rec.setup_result.missing_teams)}")
-            if rec.error_summary:
-                parts.append(rec.error_summary)
+            summary = _record_summary(rec)
+            if summary:
+                parts.append(summary)
             suffix = f" - {'; '.join(parts)}" if parts else ""
             lines.append(f"  [{rec.status.value}] {rec.unit.name}{suffix}")
         return "\n".join(lines)

@@ -6,6 +6,7 @@ import json
 from datetime import datetime, timezone
 
 from gh_migration_tool.contracts import (
+    InventoryUpdateResult,
     MigrationStageResult,
     MigrationUnit,
     OriginSnapshot,
@@ -39,6 +40,7 @@ class TestBuildWaveReport:
         assert report.records == records
         assert report.status_counts == {
             UnitStatus.SUCCEEDED: 1,
+            UnitStatus.SKIPPED: 0,
             UnitStatus.PRE_CHECK_FAILED: 0,
             UnitStatus.BLOCKED_BY_GROUP: 0,
             UnitStatus.GITHUB_SETUP_FAILED: 0,
@@ -46,6 +48,7 @@ class TestBuildWaveReport:
             UnitStatus.PIPELINE_MIGRATION_FAILED: 0,
             UnitStatus.POST_CHECK_FAILED: 0,
             UnitStatus.ORIGIN_LOCK_FAILED: 0,
+            UnitStatus.INVENTORY_CHECK_FAILED: 0,
             UnitStatus.INVENTORY_UPDATE_FAILED: 0,
         }
 
@@ -207,3 +210,27 @@ class TestReportFormatter:
 
         assert "  [SUCCEEDED] service-a - missing teams: legacy-team, old-qa" in console
         assert "  [GITHUB_SETUP_FAILED] service-b - missing teams: missing-one; HTTP 403" in console
+
+    def test_given_skipped_unit_when_formatting_report_then_includes_skip_reason_in_all_formats(self) -> None:
+        skip_msg = "Skipped: already at inventory status 'migrated'."
+        records = [
+            UnitExecutionRecord(
+                unit=_unit("service-a"),
+                status=UnitStatus.SKIPPED,
+                inventory_result=InventoryUpdateResult(unit_name="service-a", passed=True, target_status="migrated", message=skip_msg),
+            )
+        ]
+        report = build_wave_report(started_at=STARTED, finished_at=FINISHED, records=records)
+
+        md = ReportFormatter.to_markdown(report)
+        console = ReportFormatter.to_console(report)
+        payload = json.loads(ReportFormatter.to_json(report))
+
+        assert "`SKIPPED`: 1" in md
+        assert f"| service-a | `SKIPPED` | — | {skip_msg} |" in md
+        assert "  SKIPPED: 1" in console
+        assert f"  [SKIPPED] service-a - {skip_msg}" in console
+        assert payload["status_counts"]["SKIPPED"] == 1
+        assert payload["records"][0]["status"] == "SKIPPED"
+        assert payload["records"][0]["error_summary"] == ""
+        assert payload["records"][0]["inventory_result"]["message"] == skip_msg

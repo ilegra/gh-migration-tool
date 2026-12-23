@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import responses
+from gh_migration_inventory_manager import Inventory, InventoryRecord, MigrationStatus, Row, RowConverter
 
 from gh_migration_tool import (
     BitbucketCloudOriginLock,
@@ -463,3 +464,143 @@ units:
     assert report.records[0].origin_unlock_result is not None and report.records[0].origin_unlock_result.passed is True
     assert len(report.records[0].pipeline_rollbacks) == 1
     assert report.records[0].pipeline_rollbacks[0].passed is True
+
+
+class _SeededSpreadsheet:
+    """Minimal in-memory spreadsheet double for Inventory integration testing."""
+
+    def __init__(self, records: list[InventoryRecord]) -> None:
+        self._rows: list[Row] = [RowConverter.from_inventory_record(rec, row_index=idx) for idx, rec in enumerate(records, start=2)]
+
+    def validate(self) -> None:
+        return None
+
+    def find_by(self, field_name: str, value: str) -> list[Row]:
+        target = value.strip().lower()
+        return [row for row in self._rows if str(row.data.get(field_name, "")).strip().lower() == target]
+
+    def update_row(self, row: Row) -> Row:
+        for idx, existing in enumerate(self._rows):
+            if existing.row_index == row.row_index:
+                self._rows[idx] = row
+                return row
+        raise ValueError(f"Row {row.row_index} not found")
+
+    def add(self, row: Row) -> Row:
+        row.row_index = len(self._rows) + 2
+        self._rows.append(row)
+        return row
+
+
+def test_given_wave_with_already_migrated_and_pending_units_when_running_wave_then_skips_migrated_without_downstream_calls(tmp_path: Path) -> None:
+    manifest = tmp_path / "wave_skip_migrated.yaml"
+    manifest.write_text(
+        """
+units:
+  - name: already-migrated
+    origin_url: https://bitbucket.org/acme-ws/already-migrated.git
+    destination_url: https://github.com/acme/already-migrated.git
+    project: proj
+    lock_origin: true
+  - name: pending-repo
+    origin_url: https://bitbucket.org/acme-ws/pending-repo.git
+    destination_url: https://github.com/acme/pending-repo.git
+    project: proj
+    lock_origin: true
+""",
+        encoding="utf-8",
+    )
+
+    pre_calls: list[str] = []
+    setup_calls: list[str] = []
+    lock_calls: list[str] = []
+    migrate_calls: list[str] = []
+    post_calls: list[str] = []
+
+    class _TrackingPre(PreCheck):
+        @property
+        def name(self) -> str:
+            return "track_pre"
+
+        def execute(self, unit: MigrationUnit, context: WaveContext) -> CheckResult:
+            pre_calls.append(unit.name)
+            return CheckResult(self.name, True, "ok")
+
+    class _TrackingSetup(GitHubSetup):
+        def setup_unit(self, unit: MigrationUnit, context: WaveContext) -> SetupResult:
+            setup_calls.append(unit.name)
+            return SetupResult(unit.name, True, "ok")
+
+    class _TrackingLock(OriginLock):
+        @property
+        def name(self) -> str:
+            return "track_lock"
+
+        def lock(self, unit: MigrationUnit, context: WaveContext) -> OriginLockResult:
+            lock_calls.append(unit.name)
+            return OriginLockResult(unit_name=unit.name, passed=True, lock_name=self.name)
+
+        def unlock(self, unit: MigrationUnit, context: WaveContext) -> OriginLockResult:
+            return OriginLockResult(unit_name=unit.name, passed=True, lock_name=self.name)
+
+    class _TrackingMigrator(Migrator):
+        def migrate(self, unit: MigrationUnit, context: WaveContext) -> MigrationStageResult:
+            migrate_calls.append(unit.name)
+            return MigrationStageResult(unit_name=unit.name, passed=True, origin_snapshot=OriginSnapshot(datetime.now(timezone.utc), {"main": "abc"}))
+
+    class _TrackingPost(PostCheck):
+        @property
+        def name(self) -> str:
+            return "track_post"
+
+        def execute(self, unit: MigrationUnit, migration_result: MigrationStageResult, context: WaveContext) -> CheckResult:
+            post_calls.append(unit.name)
+            return CheckResult(self.name, True, "ok")
+
+    seeded_sheet = _SeededSpreadsheet(
+        [
+            InventoryRecord(name="already-migrated", project="proj", migration_status=MigrationStatus.MIGRATED),
+            InventoryRecord(name="pending-repo", project="proj", migration_status=MigrationStatus.WAITTING),
+        ]
+    )
+    inv_client = Inventory(spreadsheet=seeded_sheet)
+
+    runner = MigrationTool(
+        settings=MigrationSettings(),
+        pre_checks=[_TrackingPre()],
+        github_setup=_TrackingSetup(),
+        origin_lock=_TrackingLock(),
+        migrator=_TrackingMigrator(),
+        post_checks=[_TrackingPost()],
+        inventory_client=inv_client,
+    )
+
+    report = runner.run(manifest)
+    by_name = {r.unit.name: r for r in report.records}
+    markdown = ReportFormatter.to_markdown(report)
+    console = ReportFormatter.to_console(report)
+    skip_msg = "Skipped: already at inventory status 'migrated'."
+
+    assert report.status_counts[UnitStatus.SKIPPED] == 1
+    assert report.status_counts[UnitStatus.SUCCEEDED] == 1
+    assert by_name["already-migrated"].status == UnitStatus.SKIPPED
+    assert by_name["pending-repo"].status == UnitStatus.SUCCEEDED
+    assert pre_calls == ["pending-repo"]
+    assert setup_calls == ["pending-repo"]
+    assert lock_calls == ["pending-repo"]
+    assert migrate_calls == ["pending-repo"]
+    assert post_calls == ["pending-repo"]
+
+    migrated_rec = inv_client.get_repository("already-migrated", project="proj")
+    pending_rec = inv_client.get_repository("pending-repo", project="proj")
+    assert migrated_rec is not None and migrated_rec.migration_status == MigrationStatus.MIGRATED
+    assert pending_rec is not None and pending_rec.migration_status == MigrationStatus.MIGRATED
+
+    assert "`SKIPPED`: 1" in markdown
+    assert "`SUCCEEDED`: 1" in markdown
+    assert f"| already-migrated | `SKIPPED` | — | {skip_msg} |" in markdown
+    assert "| pending-repo | `SUCCEEDED` | — | — |" in markdown
+    assert "  SKIPPED: 1" in console
+    assert "  SUCCEEDED: 1" in console
+    assert f"  [SKIPPED] already-migrated - {skip_msg}" in console
+    assert "  [SUCCEEDED] pending-repo" in console

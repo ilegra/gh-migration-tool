@@ -74,6 +74,18 @@ def test_given_failed_unit_in_wave_when_running_cli_then_returns_1(tmp_path: Pat
     assert exit_code == 1
 
 
+def test_given_skipped_unit_in_wave_when_running_cli_then_returns_0(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    manifest = _write_manifest(tmp_path)
+    monkeypatch.setenv("GOOGLE_SPREADSHEET_ID", "sheet-123")
+    mock_runner = MagicMock()
+    mock_runner.run.return_value = _report(UnitStatus.SKIPPED)
+
+    with patch("gh_migration_tool.cli.Inventory", return_value=MagicMock()), patch("gh_migration_tool.cli.MigrationTool", return_value=mock_runner):
+        exit_code = main(["run", str(manifest)])
+
+    assert exit_code == 0
+
+
 def test_given_origin_lock_flag_when_running_cli_then_wires_bitbucket_origin_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     manifest = _write_manifest(tmp_path)
     monkeypatch.setenv("GOOGLE_SPREADSHEET_ID", "sheet-123")

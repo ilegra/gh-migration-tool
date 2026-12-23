@@ -204,7 +204,7 @@ def test_given_configured_spreadsheet_id_when_running_cli_then_injects_inventory
 
     assert exit_code == 0
     inventory_cls.assert_called_once_with(spreadsheet_id="sheet-123", credentials_path="/path/to/creds.json")
-    pipeline_inventory_cls.assert_called_once_with(spreadsheet_id="sheet-123", credentials_path="/path/to/creds.json")
+    pipeline_inventory_cls.assert_called_once_with(spreadsheet_id="sheet-123", credentials_path="/path/to/creds.json", use_cache=True)
     assert runner_cls.call_args.kwargs["inventory_client"] is mock_inventory
     pre_checks = runner_cls.call_args.kwargs["pre_checks"]
     assert len(pre_checks) == 1

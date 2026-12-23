@@ -31,18 +31,17 @@ def _configure_logging() -> None:
     logging.basicConfig(level=level, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 
 
-def _build_inventory_client(settings: MigrationSettings) -> InventoryClient:
+def _build_inventory_clients(settings: MigrationSettings) -> tuple[InventoryClient, PipelineInventoryClient]:
     if not settings.google_spreadsheet_id.strip():
         raise ValueError("GOOGLE_SPREADSHEET_ID is not configured.")
-    return cast(InventoryClient, Inventory(spreadsheet_id=settings.google_spreadsheet_id, credentials_path=settings.google_credentials_path))
-
-
-def _build_pipeline_inventory_client(settings: MigrationSettings) -> PipelineInventoryClient:
-    if not settings.google_spreadsheet_id.strip():
-        raise ValueError("GOOGLE_SPREADSHEET_ID is not configured.")
-    return cast(
-        PipelineInventoryClient, PipelineInventory(spreadsheet_id=settings.google_spreadsheet_id, credentials_path=settings.google_credentials_path)
+    inventory_client = cast(
+        InventoryClient, Inventory(spreadsheet_id=settings.google_spreadsheet_id, credentials_path=settings.google_credentials_path)
     )
+    pipeline_inventory = cast(
+        PipelineInventoryClient,
+        PipelineInventory(spreadsheet_id=settings.google_spreadsheet_id, credentials_path=settings.google_credentials_path, use_cache=True),
+    )
+    return inventory_client, pipeline_inventory
 
 
 def _build_token_provider(settings: MigrationSettings) -> TokenProvider | None:
@@ -103,8 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "run":
         settings = MigrationSettings()
         try:
-            inventory_client = _build_inventory_client(settings)
-            pipeline_inventory = _build_pipeline_inventory_client(settings)
+            inventory_client, pipeline_inventory = _build_inventory_clients(settings)
         except ValueError as exc:
             logger.error("Failed to initialize inventory client: %s", exc)
             return 1

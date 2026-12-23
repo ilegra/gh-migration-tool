@@ -18,8 +18,6 @@ from gh_migration_tool.engine.inventory import PipelineInventoryClient
 
 logger = logging.getLogger(__name__)
 
-JENKINS_COLOR_GREEN = "blue"
-JENKINS_COLOR_DISABLED_PREFIX = "disabled"
 JENKINS_COLOR_RUNNING_SUFFIX = "_anime"
 JENKINS_BUILD_RESULT_SUCCESS = "SUCCESS"
 JENKINS_TRIGGER_SUCCESS_STATUSES = (HTTPStatus.OK, HTTPStatus.CREATED, HTTPStatus.ACCEPTED)
@@ -45,18 +43,13 @@ def format_jenkins_job_path(job_name: str) -> str:
 def _get_jenkins_job_names(unit: MigrationUnit, pipeline_inventory: PipelineInventoryClient) -> list[str]:
     """Return deduplicated Jenkins workflow IDs associated with unit from pipeline_inventory."""
     records = pipeline_inventory.get_pipelines_for_repository(project_slug=unit.project or "", repo_slug=unit.name)
-    seen: set[str] = set()
-    job_names: list[str] = []
-    for record in records:
-        platform = str(getattr(record, "platform", "")).strip().lower()
-        if platform != JENKINS_PLATFORM_NAME:
-            continue
-        raw_id = getattr(record, "workflow_id", None)
-        job_name = str(raw_id).strip() if raw_id is not None else ""
-        if job_name and job_name not in seen:
-            seen.add(job_name)
-            job_names.append(job_name)
-    return job_names
+    job_names = (
+        str(raw_id).strip()
+        for record in records
+        if str(getattr(record, "platform", "")).strip().lower() == JENKINS_PLATFORM_NAME
+        and (raw_id := getattr(record, "workflow_id", None)) is not None
+    )
+    return list(dict.fromkeys(name for name in job_names if name))
 
 
 class JenkinsJobPreCheck(PreCheck):
@@ -100,24 +93,9 @@ class JenkinsJobPreCheck(PreCheck):
         color = raw_color if isinstance(raw_color, str) else ""
         is_animating = color.endswith(JENKINS_COLOR_RUNNING_SUFFIX)
 
-        if in_queue or is_animating:
-            return {
-                "job": job_name,
-                "passed": False,
-                "in_queue": in_queue,
-                "building": is_animating,
-                "color": raw_color,
-                "message": f"Jenkins job '{job_name}' is currently queued or running.",
-            }
-
-        return {
-            "job": job_name,
-            "passed": True,
-            "in_queue": in_queue,
-            "building": is_animating,
-            "color": raw_color,
-            "message": f"Jenkins job '{job_name}' exists and is idle.",
-        }
+        is_busy = in_queue or is_animating
+        message = f"Jenkins job '{job_name}' is currently queued or running." if is_busy else f"Jenkins job '{job_name}' exists and is idle."
+        return {"job": job_name, "passed": not is_busy, "in_queue": in_queue, "building": is_animating, "color": raw_color, "message": message}
 
     def execute(self, unit: MigrationUnit, context: WaveContext) -> CheckResult:
         """Check that every Jenkins job for unit in PipelineInventory exists and is not running."""

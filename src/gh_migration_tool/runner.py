@@ -33,7 +33,7 @@ from gh_migration_tool.contracts import (
 from gh_migration_tool.destinations.github import GitHubApiSetup
 from gh_migration_tool.engine._concurrency import run_parallel_by_unit
 from gh_migration_tool.engine.git_sync import GitSyncMigrator, SourceDriftPostCheck
-from gh_migration_tool.engine.inventory import InventoryClient, update_inventory
+from gh_migration_tool.engine.inventory import InventoryClient, is_unit_already_migrated, update_inventory
 from gh_migration_tool.engine.loader import FileWaveLoader
 from gh_migration_tool.engine.report import build_wave_report
 from gh_migration_tool.origins.jenkins import JenkinsJobPreCheck
@@ -70,6 +70,20 @@ class UnitRunner:
     def run(self, unit: MigrationUnit, context: WaveContext, write_state: Callable[[str, str, Any], None] | None = None) -> UnitExecutionRecord:
         """Execute all migration stages and rollbacks for a single MigrationUnit."""
         record = UnitExecutionRecord(unit=unit, status=UnitStatus.SUCCEEDED)
+
+        logger.info("Unit '%s': starting inventory_check", unit.name)
+        try:
+            already_migrated = is_unit_already_migrated(unit, self.settings, self._inventory_client)
+        except Exception as exc:
+            return self._fail(record, UnitStatus.INVENTORY_CHECK_FAILED, f"Failed to check inventory status: {exc}")
+        if already_migrated:
+            target_status = self.settings.inventory_target_status
+            skip_msg = f"Skipped: already at inventory status '{target_status}'."
+            logger.info("Unit '%s': skipping (%s)", unit.name, skip_msg)
+            record.status = UnitStatus.SKIPPED
+            record.inventory_result = InventoryUpdateResult(unit_name=unit.name, passed=True, target_status=target_status, message=skip_msg)
+            return record
+        logger.info("Unit '%s': completed inventory_check (not yet migrated)", unit.name)
 
         logger.info("Unit '%s': starting pre_checks", unit.name)
         record.pre_checks = self._run_pre_checks(unit, context)
@@ -336,6 +350,7 @@ class MigrationTool:
         ordered_records: list[UnitExecutionRecord] = [records_by_name[u.name] for u in units]
         finished_at = datetime.now(timezone.utc)
         succeeded = sum(1 for r in ordered_records if r.status == UnitStatus.SUCCEEDED)
-        failed = len(ordered_records) - succeeded
-        logger.info("Completed Migration Wave: %d total, %d succeeded, %d failed", len(ordered_records), succeeded, failed)
+        skipped = sum(1 for r in ordered_records if r.status == UnitStatus.SKIPPED)
+        failed = len(ordered_records) - succeeded - skipped
+        logger.info("Completed Migration Wave: %d total, %d succeeded, %d skipped, %d failed", len(ordered_records), succeeded, skipped, failed)
         return build_wave_report(started_at, finished_at, ordered_records)

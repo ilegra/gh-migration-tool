@@ -115,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(rendered)
 
-        has_failures = any(rec.status != UnitStatus.SUCCEEDED for rec in report.records)
+        has_failures = any(rec.status not in {UnitStatus.SUCCEEDED, UnitStatus.SKIPPED} for rec in report.records)
         return 1 if has_failures else 0
 
     if args.command == "unlock":

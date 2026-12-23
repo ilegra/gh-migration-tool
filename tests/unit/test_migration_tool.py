@@ -6,10 +6,12 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
+from gh_migration_inventory_manager import MigrationStatus
 
 from gh_migration_tool.contracts import (
     CheckResult,
@@ -268,3 +270,30 @@ class TestMigrationTool:
         tool.run(_WAVE_PATH)
 
         assert observed_providers == [token_provider]
+
+    def test_given_wave_with_skipped_succeeded_and_failed_units_when_running_migration_tool_then_aggregates_counts_and_preserves_order(self) -> None:
+        inventory = MagicMock()
+
+        def _get_repository(*, repository_name: str, project: str | None = None) -> Any:
+            if repository_name == "already-done":
+                return SimpleNamespace(migration_status=MigrationStatus.MIGRATED)
+            return SimpleNamespace(migration_status=MigrationStatus.WAITTING)
+
+        inventory.get_repository.side_effect = _get_repository
+        units = [_unit("already-done"), _unit("ok"), _unit("pre-bad")]
+        tool = MigrationTool(
+            settings=MigrationSettings(max_workers=2),
+            inventory_client=inventory,
+            pre_checks=[_StubPreCheck({"pre-bad"})],
+            github_setup=_StubSetup(set()),
+            migrator=_StubMigrator(set()),
+            post_checks=[_StubPostCheck(set())],
+            wave_loader=_StubWaveLoader(units),
+        )
+
+        report = tool.run(_WAVE_PATH)
+
+        assert [r.unit.name for r in report.records] == ["already-done", "ok", "pre-bad"]
+        assert report.status_counts[UnitStatus.SKIPPED] == 1
+        assert report.status_counts[UnitStatus.SUCCEEDED] == 1
+        assert report.status_counts[UnitStatus.PRE_CHECK_FAILED] == 1

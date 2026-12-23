@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from enum import Enum
 from typing import Any, Protocol, runtime_checkable
 
 from gh_migration_tool.contracts import InventoryUpdateResult, MigrationUnit
@@ -15,8 +16,41 @@ logger = logging.getLogger(__name__)
 class InventoryClient(Protocol):
     """Structural contract for inventory persistence clients."""
 
+    def get_repository(self, repository_name: str, project: str | None = None) -> Any:
+        """Return the current inventory record for a repository, or None if absent."""
+
     def update_progress(self, repository_name: str, status: str, project: str | None = None) -> Any:
         """Update the migration status for a repository in the inventory."""
+
+
+def is_unit_already_migrated(unit: MigrationUnit, settings: MigrationSettings, inventory_client: InventoryClient) -> bool:
+    """Return True if the unit is already marked at settings.inventory_target_status.
+
+    Args:
+        unit: Migration Unit to check in the inventory.
+        settings: Runtime migration settings providing ``inventory_target_status``.
+        inventory_client: Injected inventory client implementing ``get_repository``.
+
+    Returns:
+        ``True`` if the repository exists in inventory with a status matching
+        ``settings.inventory_target_status`` (case-insensitive), ``False`` otherwise.
+
+    Raises:
+        ValueError: If ``inventory_client`` is ``None``.
+    """
+    if inventory_client is None:
+        raise ValueError("inventory_client must be provided via dependency injection.")
+
+    existing = inventory_client.get_repository(repository_name=unit.name, project=unit.project)
+    if existing is None:
+        return False
+
+    raw_status = getattr(existing, "migration_status", None)
+    if raw_status is None:
+        return False
+
+    status_value = raw_status.value if isinstance(raw_status, Enum) else str(raw_status)
+    return str(status_value).strip().lower() == settings.inventory_target_status.strip().lower()
 
 
 def update_inventory(

@@ -150,8 +150,9 @@ All extension contracts live in [gh_migration_tool.contracts](src/gh_migration_t
 | `PipelineMigrator` | Optional post-mirroring hooks (e.g., CI/CD pipeline conversion). |
 | `PostCheck` | Post-migration verification and CI triggers. |
 | `OriginLock` | Optional reversible origin repository lock/unlock (`lock()` & `unlock()`) after verification with automatic rollback on Inventory Update failure. |
-| `InventoryClient` | Structural protocol for Stage 6 inventory updates (e.g., `Inventory`). |
 | `TokenProvider` | Structural protocol for GitHub auth tokens (e.g., `GitHubAppTokenProvider`). |
+
+> **Note**: `InventoryClient` is an internal DI structural protocol defined in [gh_migration_tool.engine.inventory](src/gh_migration_tool/engine/inventory.py) (rather than `contracts.py`) and is used for Stage 6 inventory persistence (e.g., `gh_migration_inventory_manager.Inventory`).
 
 #### Example: Extending Stages and Wiring `MigrationTool`
 

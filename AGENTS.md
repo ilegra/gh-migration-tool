@@ -12,9 +12,9 @@ This document outlines key architectural principles, runtime constraints, and te
 
 The package lives under `src/gh_migration_tool/` and follows a modular, dependency-injected 7-stage wave orchestration architecture:
 
-- `contracts.py`: Pure domain DTOs/dataclasses (`MigrationUnit`, `WaveContext`, `CheckResult`, `WaveReport`, etc.) and pluggable ABC/Protocol interfaces (`PreCheck`, `GitHubSetup`, `Migrator`, `PipelineMigrator`, `PostCheck`, `OriginLock`, `InventoryClient`, `TokenProvider`).
+- `contracts.py`: Pure domain DTOs/dataclasses (`MigrationUnit`, `WaveContext`, `CheckResult`, `WaveReport`, etc.) and pluggable ABC/Protocol interfaces (`PreCheck`, `GitHubSetup`, `Migrator`, `PipelineMigrator`, `PostCheck`, `OriginLock`, `TokenProvider`).
 - `runner.py`: Per-unit `UnitRunner` (pure migration workflow + rollbacks) and `MigrationTool` (loads wave, executes `UnitRunner` in parallel via `ThreadPoolExecutor`, aggregates `WaveReport`).
-- `engine/`: Core pipeline stages and internal helpers (`loader.py`, `prepare.py`, `git_sync.py`, `inventory.py`, `report.py`, `_concurrency.py`, `_http.py`).
+- `engine/`: Core pipeline stages and internal helpers (`loader.py`, `prepare.py`, `git_sync.py`, `inventory.py` including `InventoryClient`, `report.py`, `_concurrency.py`, `_http.py`).
 - `origins/`: Source-platform adapters (e.g., `jenkins/checks.py`, `bitbucket_cloud/lock.py`).
 - `destinations/`: Destination-platform adapters (e.g., `github/auth.py`, `github/setup.py`, `github/checks.py`).
 - `settings.py`: Environment-driven `MigrationSettings` (`pydantic-settings`).

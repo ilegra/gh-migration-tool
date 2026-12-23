@@ -288,14 +288,6 @@ class OriginLock(ABC):
 
 
 @runtime_checkable
-class InventoryClient(Protocol):
-    """Structural contract for Stage 6 inventory persistence clients."""
-
-    def update_progress(self, repository_name: str, status: str, project: str | None = None) -> Any:
-        """Update the migration status for a repository in the inventory."""
-
-
-@runtime_checkable
 class TokenProvider(Protocol):
     """Structural contract for GitHub authentication token providers."""
 

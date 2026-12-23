@@ -11,9 +11,10 @@ from typing import cast
 
 from gh_migration_inventory_manager import Inventory
 
-from gh_migration_tool.contracts import InventoryClient, MigrationUnit, OriginLock, OriginLockResult, TokenProvider, UnitStatus, WaveContext
+from gh_migration_tool.contracts import MigrationUnit, OriginLock, OriginLockResult, TokenProvider, UnitStatus, WaveContext
 from gh_migration_tool.destinations.github import GitHubAppTokenProvider
 from gh_migration_tool.engine._concurrency import run_parallel_by_unit
+from gh_migration_tool.engine.inventory import InventoryClient
 from gh_migration_tool.engine.loader import FileWaveLoader
 from gh_migration_tool.engine.report import ReportFormatter
 from gh_migration_tool.origins.bitbucket_cloud import BitbucketCloudOriginLock

@@ -118,7 +118,7 @@ class UnitRunner:
             return self._fail(record, UnitStatus.MIGRATION_FAILED, error_summary)
         logger.info("Unit '%s': completed migration", unit.name)
 
-        if unit.default_branch is not None:
+        if unit.default_branch:
             logger.info("Unit '%s': setting default branch to '%s'", unit.name, unit.default_branch)
             ok, err = self._run_set_default_branch(unit, context)
             if not ok:

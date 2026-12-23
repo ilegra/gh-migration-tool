@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import urllib.parse
+from contextlib import nullcontext
 from typing import Any
 
 import requests
@@ -67,12 +68,13 @@ def update_repository_default_branch(unit: MigrationUnit, context: WaveContext, 
 
     owner, repo, api_url, headers = target
     url = f"{api_url}/repos/{owner}/{repo}"
-    http_session = session or build_http_session()
-    try:
-        resp = http_session.patch(url, headers=headers, json={"default_branch": unit.default_branch}, timeout=context.settings.http_timeout_seconds)
-    except requests.RequestException as exc:
-        logger.error("Failed to set default branch '%s' on '%s/%s': %s", unit.default_branch, owner, repo, exc)
-        return False, f"Failed to set default branch '{unit.default_branch}' on '{owner}/{repo}': {exc}"
+    timeout = context.settings.http_timeout_seconds
+    with nullcontext(session) if session is not None else build_http_session() as http_session:
+        try:
+            resp = http_session.patch(url, headers=headers, json={"default_branch": unit.default_branch}, timeout=timeout)
+        except requests.RequestException as exc:
+            logger.error("Failed to set default branch '%s' on '%s/%s': %s", unit.default_branch, owner, repo, exc)
+            return False, f"Failed to set default branch '{unit.default_branch}' on '{owner}/{repo}': {exc}"
 
     if resp.status_code == 200:
         logger.info("Set default branch to '%s' on '%s/%s'", unit.default_branch, owner, repo)

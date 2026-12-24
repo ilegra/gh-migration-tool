@@ -19,6 +19,7 @@ class MigrationSettings(BaseSettings):
     github_app_private_key: str = Field("", validation_alias="GITHUB_APP_PRIVATE_KEY")
     github_app_private_key_path: str | None = Field(None, validation_alias="GITHUB_APP_PRIVATE_KEY_PATH")
     github_api_url: str = Field("https://api.github.com", validation_alias="GITHUB_API_URL")
+    github_ruleset_bypass_app_ids: str = Field("", validation_alias="GITHUB_RULESET_BYPASS_APP_IDS")
 
     # Jenkins credentials & endpoint
     jenkins_url: str = Field("", validation_alias="JENKINS_URL")

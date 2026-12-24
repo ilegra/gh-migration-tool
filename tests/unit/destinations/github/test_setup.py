@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from unittest.mock import MagicMock
 
@@ -19,10 +20,11 @@ from gh_migration_tool.destinations.github.setup import (
 from gh_migration_tool.settings import MigrationSettings
 
 
-def _context(has_token_provider: bool = True) -> WaveContext:
+def _context(has_token_provider: bool = True, github_ruleset_bypass_app_ids: str = "") -> WaveContext:
     provider = MagicMock()
     provider.get_token.return_value = "ghs_mock_token"
-    return WaveContext(settings=MigrationSettings(), github_token_provider=provider if has_token_provider else None)
+    settings = MigrationSettings(github_ruleset_bypass_app_ids=github_ruleset_bypass_app_ids)
+    return WaveContext(settings=settings, github_token_provider=provider if has_token_provider else None)
 
 
 def _unit() -> MigrationUnit:
@@ -480,6 +482,144 @@ class TestGitHubApiSetup:
         assert res.passed is False
         assert res.created is False
         assert "rulesets unreachable" in res.message
+
+    @responses.activate
+    def test_given_default_bypass_app_ids_when_creating_ruleset_then_injects_integration_bypass_actors(self) -> None:
+        unit = MigrationUnit(
+            name="service-a",
+            origin_url="https://bitbucket.org/org/service-a.git",
+            destination_url="https://github.com/my-org/service-a.git",
+            rulesets=[{"name": "protect-main", "enforcement": "active"}],
+        )
+        responses.add(responses.GET, "https://api.github.com/repos/my-org/service-a", json={"name": "service-a"}, status=200)
+        responses.add(responses.GET, "https://api.github.com/repos/my-org/service-a/rulesets", json=[], status=200)
+        responses.add(responses.POST, "https://api.github.com/repos/my-org/service-a/rulesets", json={"id": 1, "name": "protect-main"}, status=201)
+
+        res = GitHubApiSetup().setup_unit(unit, _context(github_ruleset_bypass_app_ids="123456, 789012"))
+
+        assert res.unit_name == "service-a"
+        assert res.passed is True
+        post_calls = [c for c in responses.calls if c.request.method == "POST"]
+        assert len(post_calls) == 1
+        assert post_calls[0].request.body is not None
+        payload = json.loads(post_calls[0].request.body)
+        assert payload["bypass_actors"] == [
+            {"actor_id": 123456, "actor_type": "Integration", "bypass_mode": "always"},
+            {"actor_id": 789012, "actor_type": "Integration", "bypass_mode": "always"},
+        ]
+
+    @responses.activate
+    def test_given_default_bypass_app_ids_when_updating_existing_ruleset_then_injects_integration_bypass_actors(self) -> None:
+        unit = MigrationUnit(
+            name="service-a",
+            origin_url="https://bitbucket.org/org/service-a.git",
+            destination_url="https://github.com/my-org/service-a.git",
+            rulesets=[{"name": "protect-main", "enforcement": "active"}],
+        )
+        responses.add(responses.GET, "https://api.github.com/repos/my-org/service-a", json={"name": "service-a"}, status=200)
+        responses.add(responses.GET, "https://api.github.com/repos/my-org/service-a/rulesets", json=[{"id": 42, "name": "protect-main"}], status=200)
+        responses.add(responses.PUT, "https://api.github.com/repos/my-org/service-a/rulesets/42", json={"id": 42, "name": "protect-main"}, status=200)
+
+        res = GitHubApiSetup().setup_unit(unit, _context(github_ruleset_bypass_app_ids="123456"))
+
+        assert res.unit_name == "service-a"
+        assert res.passed is True
+        put_calls = [c for c in responses.calls if c.request.method == "PUT"]
+        assert len(put_calls) == 1
+        assert put_calls[0].request.body is not None
+        payload = json.loads(put_calls[0].request.body)
+        assert payload["bypass_actors"] == [{"actor_id": 123456, "actor_type": "Integration", "bypass_mode": "always"}]
+
+    @responses.activate
+    def test_given_ruleset_with_existing_actor_when_reconciling_then_deduplicates_and_preserves_other_actors(self) -> None:
+        existing_actors = [
+            {"actor_id": 123456, "actor_type": "Integration", "bypass_mode": "pull_request"},
+            {"actor_id": 789012, "actor_type": "Team", "bypass_mode": "always"},
+        ]
+        ruleset = {"name": "protect-main", "enforcement": "active", "bypass_actors": list(existing_actors)}
+        unit = MigrationUnit(
+            name="service-a",
+            origin_url="https://bitbucket.org/org/service-a.git",
+            destination_url="https://github.com/my-org/service-a.git",
+            rulesets=[ruleset],
+        )
+        responses.add(responses.GET, "https://api.github.com/repos/my-org/service-a", json={"name": "service-a"}, status=200)
+        responses.add(responses.GET, "https://api.github.com/repos/my-org/service-a/rulesets", json=[], status=200)
+        responses.add(responses.POST, "https://api.github.com/repos/my-org/service-a/rulesets", json={"id": 1, "name": "protect-main"}, status=201)
+
+        res = GitHubApiSetup().setup_unit(unit, _context(github_ruleset_bypass_app_ids="123456, 789012"))
+
+        assert res.passed is True
+        post_calls = [c for c in responses.calls if c.request.method == "POST"]
+        assert len(post_calls) == 1
+        assert post_calls[0].request.body is not None
+        payload = json.loads(post_calls[0].request.body)
+        assert payload["bypass_actors"] == [
+            {"actor_id": 123456, "actor_type": "Integration", "bypass_mode": "pull_request"},
+            {"actor_id": 789012, "actor_type": "Team", "bypass_mode": "always"},
+            {"actor_id": 789012, "actor_type": "Integration", "bypass_mode": "always"},
+        ]
+        assert ruleset["bypass_actors"] == existing_actors
+
+    @responses.activate
+    def test_given_duplicate_bypass_app_ids_in_config_when_reconciling_then_injects_each_app_once(self) -> None:
+        unit = MigrationUnit(
+            name="service-a",
+            origin_url="https://bitbucket.org/org/service-a.git",
+            destination_url="https://github.com/my-org/service-a.git",
+            rulesets=[{"name": "protect-main", "enforcement": "active"}],
+        )
+        responses.add(responses.GET, "https://api.github.com/repos/my-org/service-a", json={"name": "service-a"}, status=200)
+        responses.add(responses.GET, "https://api.github.com/repos/my-org/service-a/rulesets", json=[], status=200)
+        responses.add(responses.POST, "https://api.github.com/repos/my-org/service-a/rulesets", json={"id": 1, "name": "protect-main"}, status=201)
+
+        res = GitHubApiSetup().setup_unit(unit, _context(github_ruleset_bypass_app_ids="123456, 123456, 789012,"))
+
+        assert res.passed is True
+        post_calls = [c for c in responses.calls if c.request.method == "POST"]
+        assert post_calls[0].request.body is not None
+        payload = json.loads(post_calls[0].request.body)
+        assert payload["bypass_actors"] == [
+            {"actor_id": 123456, "actor_type": "Integration", "bypass_mode": "always"},
+            {"actor_id": 789012, "actor_type": "Integration", "bypass_mode": "always"},
+        ]
+
+    @responses.activate
+    def test_given_empty_bypass_app_ids_when_reconciling_ruleset_then_leaves_bypass_actors_unchanged(self) -> None:
+        explicit_actors = [{"actor_id": 55, "actor_type": "Team", "bypass_mode": "always"}]
+        unit = MigrationUnit(
+            name="service-a",
+            origin_url="https://bitbucket.org/org/service-a.git",
+            destination_url="https://github.com/my-org/service-a.git",
+            rulesets=[
+                {"name": "without-bypass", "enforcement": "active"},
+                {"name": "with-bypass", "enforcement": "active", "bypass_actors": explicit_actors},
+            ],
+        )
+        responses.add(responses.GET, "https://api.github.com/repos/my-org/service-a", json={"name": "service-a"}, status=200)
+        responses.add(responses.GET, "https://api.github.com/repos/my-org/service-a/rulesets", json=[], status=200)
+        responses.add(responses.POST, "https://api.github.com/repos/my-org/service-a/rulesets", json={"id": 1}, status=201)
+        responses.add(responses.POST, "https://api.github.com/repos/my-org/service-a/rulesets", json={"id": 2}, status=201)
+
+        res = GitHubApiSetup().setup_unit(unit, _context(github_ruleset_bypass_app_ids="   "))
+
+        assert res.passed is True
+        post_calls = [c for c in responses.calls if c.request.method == "POST"]
+        assert len(post_calls) == 2
+        assert post_calls[0].request.body is not None
+        assert post_calls[1].request.body is not None
+        first_payload = json.loads(post_calls[0].request.body)
+        second_payload = json.loads(post_calls[1].request.body)
+        assert "bypass_actors" not in first_payload
+        assert second_payload["bypass_actors"] == explicit_actors
+
+    @pytest.mark.parametrize("raw_value", ["abc", "0", "-5", "12345, invalid"])
+    @responses.activate
+    def test_given_invalid_bypass_app_ids_when_running_github_api_setup_then_raises_value_error(self, raw_value: str) -> None:
+        with pytest.raises(ValueError, match="GITHUB_RULESET_BYPASS_APP_IDS"):
+            GitHubApiSetup().setup_unit(_unit(), _context(github_ruleset_bypass_app_ids=raw_value))
+
+        assert len(responses.calls) == 0
 
 
 class TestUpdateRepositoryDefaultBranch:

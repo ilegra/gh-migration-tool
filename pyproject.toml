@@ -1,6 +1,6 @@
 [project]
 name = "gh-migration-tool"
-version = "0.1.40"
+version = "0.1.41"
 description = "Extensible Python SDK for orchestrating 7-stage SCM-to-GitHub repository migrations"
 authors = [
     { name = "ilegra" }

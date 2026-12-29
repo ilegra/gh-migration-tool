@@ -1,5 +1,3 @@
-"""Per-unit parallel MigrationTool and UnitRunner orchestration."""
-
 from __future__ import annotations
 
 import logging
@@ -34,7 +32,7 @@ from gh_migration_tool.destinations.github import GitHubApiSetup
 from gh_migration_tool.destinations.github.setup import update_repository_default_branch
 from gh_migration_tool.engine._concurrency import run_parallel_by_unit
 from gh_migration_tool.engine.git_sync import GitSyncMigrator, SourceDriftPostCheck
-from gh_migration_tool.engine.inventory import InventoryClient, is_unit_already_migrated, update_inventory
+from gh_migration_tool.engine.inventory import InventoryClient, is_unit_already_migrated, resolve_target_status, update_inventory
 from gh_migration_tool.engine.loader import FileWaveLoader
 from gh_migration_tool.engine.report import build_wave_report
 from gh_migration_tool.settings import MigrationSettings
@@ -77,7 +75,7 @@ class UnitRunner:
         except Exception as exc:
             return self._fail(record, UnitStatus.INVENTORY_CHECK_FAILED, f"Failed to check inventory status: {exc}")
         if already_migrated:
-            target_status = self.settings.inventory_target_status
+            target_status = resolve_target_status(unit, self.settings)
             skip_msg = f"Skipped: already at inventory status '{target_status}'."
             logger.info("Unit '%s': skipping (%s)", unit.name, skip_msg)
             record.status = UnitStatus.SKIPPED
@@ -166,15 +164,17 @@ class UnitRunner:
                     error_summary = f"{error_summary}; Pipeline rollback failed ({rb.migrator_name}): {rollback_err}"
 
         lock_res = record.origin_lock_result
-        if lock_res is not None and lock_res.passed:
-            if lock_res.already_in_target_state:
-                logger.info("Unit '%s': skipping origin lock rollback (already in target state)", record.unit.name)
-            else:
-                unlock_res = self._rollback_origin_lock(record.unit, context)
-                record.origin_unlock_result = unlock_res
-                if unlock_res is not None and not unlock_res.passed:
-                    rollback_err = unlock_res.message or "Origin unlock rollback failed."
-                    error_summary = f"{error_summary}; Rollback failed: {rollback_err}"
+        if lock_res is None or not lock_res.passed:
+            return error_summary
+        if lock_res.already_in_target_state:
+            logger.info("Unit '%s': skipping origin lock rollback (already in target state)", record.unit.name)
+            return error_summary
+
+        unlock_res = self._rollback_origin_lock(record.unit, context)
+        record.origin_unlock_result = unlock_res
+        if unlock_res is not None and not unlock_res.passed:
+            rollback_err = unlock_res.message or "Origin unlock rollback failed."
+            error_summary = f"{error_summary}; Rollback failed: {rollback_err}"
 
         return error_summary
 

@@ -121,7 +121,7 @@ flowchart LR
 | **4. Migration** | Extensible (`Migrator`) | `GitSyncMigrator` | Captures `OriginSnapshot` via `git ls-remote --heads`, then executes `gh-repo-sync` (`SyncManager.execute()`) in an isolated temp directory with token masking. |
 | **4.5. Pipeline Migration (Optional)** | Extensible (`list[PipelineMigrator]`) | — *(consumer-defined)* | Executes optional mutating post-mirroring hooks (e.g., CI/CD pipeline conversion or Jenkins job reconfiguration) sequentially per unit and in parallel across units before Stage 5. |
 | **5. Post-checks** | Extensible (`list[PostCheck]`) | `SourceDriftPostCheck`, `JenkinsTriggerPostCheck`, `GitHubActionsTriggerPostCheck` | Receives both `MigrationUnit` and `MigrationStageResult` (including `origin_snapshot`). Verifies no Source Drift occurred, performs read-only Jenkins job state checks via `PipelineInventory`, and optionally triggers/polls GitHub Actions. |
-| **6. Inventory Update** | Core Invariant | `update_inventory()` | Calls `inventory_client.update_progress()` on the injected `InventoryClient` (such as `gh_migration_inventory_manager.Inventory`) for each verified unit to record `INVENTORY_TARGET_STATUS` in Google Sheets. |
+| **6. Inventory Update** | Core Invariant | `update_inventory()` | Calls `inventory_client.update_progress()` on the injected `InventoryClient` (such as `gh_migration_inventory_manager.Inventory`) for each verified unit to record `INVENTORY_TARGET_STATUS` (`lock_origin: true`) or `INVENTORY_UNLOCKED_STATUS` (`lock_origin: false`) in Google Sheets. |
 | **7. Migration Report** | Core Invariant | `build_wave_report()`, `ReportFormatter` | Aggregates every `UnitExecutionRecord` in manifest order into a `WaveReport` and renders `console`, `markdown`, or `json` output. |
 
 ### Why Extend `gh-migration-tool`?
@@ -317,7 +317,8 @@ cp .env.example .env
 | `GITHUB_API_URL` | No | `https://api.github.com` | Stages 3, 5 | GitHub REST API base URL (override for GHES). |
 | `GOOGLE_SPREADSHEET_ID` | Yes (Stage 6) | `""` | Stage 6 (`update_inventory`) | Target Google Spreadsheet ID. |
 | `GOOGLE_CREDENTIALS_PATH` | Recommended | `None` | Stage 6 (`update_inventory`) | Path to Google Service Account JSON key file. |
-| `INVENTORY_TARGET_STATUS` | No | `"migrated"` | Stage 6 (`update_inventory`) | Status written for verified Migration Units. |
+| `INVENTORY_TARGET_STATUS` | No | `"migrated"` | Stage 6 (`update_inventory`) | Status written for verified Migration Units with `lock_origin: true`. |
+| `INVENTORY_UNLOCKED_STATUS` | No | `"active_in_both"` | Stage 6 (`update_inventory`) | Status written for verified Migration Units with `lock_origin: false`. |
 | `JENKINS_URL` | Conditional | `""` | `JenkinsJobPreCheck`, `JenkinsTriggerPostCheck` | Base URL of Jenkins controller. |
 | `JENKINS_USERNAME` | Conditional | `None` | `JenkinsJobPreCheck`, `JenkinsTriggerPostCheck` | Jenkins username for Basic Auth. |
 | `JENKINS_TOKEN` | Conditional | `""` | `JenkinsJobPreCheck`, `JenkinsTriggerPostCheck` | Jenkins API token or Bearer token. |
@@ -448,6 +449,7 @@ jobs:
           GOOGLE_SPREADSHEET_ID: ${{ secrets.GOOGLE_SPREADSHEET_ID }}
           GOOGLE_CREDENTIALS_PATH: ${{ runner.temp }}/google-creds.json
           INVENTORY_TARGET_STATUS: ${{ vars.INVENTORY_TARGET_STATUS || 'migrated' }}
+          INVENTORY_UNLOCKED_STATUS: ${{ vars.INVENTORY_UNLOCKED_STATUS || 'active_in_both' }}
           JENKINS_URL: ${{ secrets.JENKINS_URL }}
           JENKINS_USERNAME: ${{ secrets.JENKINS_USERNAME }}
           JENKINS_TOKEN: ${{ secrets.JENKINS_TOKEN }}

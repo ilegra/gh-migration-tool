@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from enum import Enum
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
-from gh_migration_inventory_manager import MigrationStatus
 
 from gh_migration_tool.contracts import (
     CheckResult,
@@ -29,6 +29,11 @@ from gh_migration_tool.contracts import (
 )
 from gh_migration_tool.runner import UnitRunner
 from gh_migration_tool.settings import MigrationSettings
+
+
+class _MigrationStatus(Enum):
+    MIGRATED = "migrated"
+    WAITING = "waiting"
 
 
 def _unit(name: str = "repo-a", *, lock_origin: bool = True) -> MigrationUnit:
@@ -649,7 +654,7 @@ class TestUnitRunner:
         post_check = MagicMock(spec=PostCheck)
         post_check.name = "stub_post"
         inventory = MagicMock()
-        inventory.get_repository.return_value = SimpleNamespace(migration_status=MigrationStatus.MIGRATED)
+        inventory.get_repository.return_value = SimpleNamespace(migration_status=_MigrationStatus.MIGRATED)
         runner = _make_runner(
             inventory_client=inventory,
             pre_checks=[pre_check],
@@ -686,7 +691,7 @@ class TestUnitRunner:
 
     def test_given_failed_previous_unit_not_marked_migrated_when_running_unit_then_runs_all_stages_normally(self) -> None:
         inventory = MagicMock()
-        inventory.get_repository.return_value = SimpleNamespace(migration_status=MigrationStatus.WAITTING)
+        inventory.get_repository.return_value = SimpleNamespace(migration_status=_MigrationStatus.WAITING)
         runner = _make_runner(inventory_client=inventory)
 
         record = runner.run(_unit("repo-retry"), _context())

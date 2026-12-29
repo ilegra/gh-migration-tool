@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+from enum import Enum
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock
 
 import pytest
-from gh_migration_inventory_manager import MigrationStatus
 
 from gh_migration_tool.contracts import MigrationUnit
 from gh_migration_tool.engine.inventory import is_unit_already_migrated, update_inventory
 from gh_migration_tool.settings import MigrationSettings
+
+
+class _MigrationStatus(Enum):
+    MIGRATED = "migrated"
+    WAITING = "waiting"
 
 
 def _unit(name: str = "service-a") -> MigrationUnit:
@@ -66,7 +71,7 @@ def test_given_empty_verified_units_when_updating_inventory_then_returns_empty_d
 
 def test_given_migrated_enum_status_when_checking_inventory_then_returns_true() -> None:
     client = MagicMock()
-    client.get_repository.return_value = SimpleNamespace(migration_status=MigrationStatus.MIGRATED)
+    client.get_repository.return_value = SimpleNamespace(migration_status=_MigrationStatus.MIGRATED)
     settings = MigrationSettings(INVENTORY_TARGET_STATUS="migrated")
 
     result = is_unit_already_migrated(_unit(), settings, inventory_client=client)
@@ -87,7 +92,7 @@ def test_given_migrated_string_status_case_insensitive_when_checking_inventory_t
 
 def test_given_non_migrated_status_when_checking_inventory_then_returns_false() -> None:
     client = MagicMock()
-    client.get_repository.return_value = SimpleNamespace(migration_status=MigrationStatus.WAITTING)
+    client.get_repository.return_value = SimpleNamespace(migration_status=_MigrationStatus.WAITING)
     settings = MigrationSettings(INVENTORY_TARGET_STATUS="migrated")
 
     result = is_unit_already_migrated(_unit(), settings, inventory_client=client)

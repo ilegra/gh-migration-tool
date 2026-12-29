@@ -1,6 +1,6 @@
 [project]
 name = "gh-migration-tool"
-version = "0.1.42"
+version = "0.1.43"
 description = "Extensible Python SDK for orchestrating 7-stage SCM-to-GitHub repository migrations"
 authors = [
     { name = "ilegra" }
@@ -10,7 +10,7 @@ license = "Apache-2.0"
 requires-python = ">=3.11,<3.13"
 dependencies = [
     "pydantic>=2.14.4",
-    "pydantic-settings>=2.1.0",
+    "pydantic-settings>=2.16.4",
     "pyyaml>=6.0.5",
     "pyjwt[crypto]>=2.8.0",
     "requests>=2.31.0",
@@ -29,10 +29,10 @@ responses = ">=0.25,<0.27"
 ruff = ">=0.17.8"
 mypy = ">=2.5.0"
 bandit = "^1.7.10"
-pre-commit = "^4.0.0"
+pre-commit = "^4.7.0"
 types-PyYAML = "^6.0.12"
 types-requests = "^2.31.0"
-diff-cover = "<11"
+diff-cover = "<13"
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]

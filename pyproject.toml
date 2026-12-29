@@ -22,7 +22,6 @@ dependencies = [
 packages = [{ include = "gh_migration_tool", from = "src" }]
 
 [tool.poetry.group.dev.dependencies]
-gh-migration-inventory-manager = { git = "https://github.com/ilegra/gh-migration-inventory-manager.git", tag = "v1.3.36" }
 pytest = ">=8.0.0,<10.0.0"
 pytest-cov = ">=6.0.0,<8.0.0"
 pytest-mock = "^3.12.0"
@@ -75,7 +74,6 @@ module = [
     "src.core.*",
     "src.git.*",
     "src.providers.*",
-    "gh_migration_inventory_manager.*",
     "responses.*",
 ]
 ignore_missing_imports = true

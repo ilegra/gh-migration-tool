@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import subprocess
 from datetime import UTC, datetime
+from enum import Enum
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import responses
-from gh_migration_inventory_manager import Inventory, InventoryRecord, MigrationStatus, Row, RowConverter
 
 from gh_migration_tool import (
     BitbucketCloudOriginLock,
@@ -466,30 +467,27 @@ units:
     assert report.records[0].pipeline_rollbacks[0].passed is True
 
 
-class _SeededSpreadsheet:
-    """Minimal in-memory spreadsheet double for Inventory integration testing."""
+class _MigrationStatus(Enum):
+    MIGRATED = "migrated"
+    WAITING = "waiting"
 
-    def __init__(self, records: list[InventoryRecord]) -> None:
-        self._rows: list[Row] = [RowConverter.from_inventory_record(rec, row_index=idx) for idx, rec in enumerate(records, start=2)]
 
-    def validate(self) -> None:
-        return None
+class _InMemoryInventory:
+    """Minimal in-memory InventoryClient stub for wave integration testing."""
 
-    def find_by(self, field_name: str, value: str) -> list[Row]:
-        target = value.strip().lower()
-        return [row for row in self._rows if str(row.data.get(field_name, "")).strip().lower() == target]
+    def __init__(self, records: dict[tuple[str, str | None], _MigrationStatus]) -> None:
+        self._records: dict[tuple[str, str | None], _MigrationStatus] = dict(records)
 
-    def update_row(self, row: Row) -> Row:
-        for idx, existing in enumerate(self._rows):
-            if existing.row_index == row.row_index:
-                self._rows[idx] = row
-                return row
-        raise ValueError(f"Row {row.row_index} not found")
+    def get_repository(self, repository_name: str, project: str | None = None) -> SimpleNamespace | None:
+        status = self._records.get((repository_name, project))
+        if status is None:
+            return None
+        return SimpleNamespace(name=repository_name, project=project, migration_status=status)
 
-    def add(self, row: Row) -> Row:
-        row.row_index = len(self._rows) + 2
-        self._rows.append(row)
-        return row
+    def update_progress(self, repository_name: str, status: str, project: str | None = None) -> SimpleNamespace:
+        new_status = _MigrationStatus(status.strip().lower())
+        self._records[(repository_name, project)] = new_status
+        return SimpleNamespace(name=repository_name, project=project, migration_status=new_status)
 
 
 def test_given_wave_with_already_migrated_and_pending_units_when_running_wave_then_skips_migrated_without_downstream_calls(tmp_path: Path) -> None:
@@ -557,13 +555,7 @@ units:
             post_calls.append(unit.name)
             return CheckResult(self.name, True, "ok")
 
-    seeded_sheet = _SeededSpreadsheet(
-        [
-            InventoryRecord(name="already-migrated", project="proj", migration_status=MigrationStatus.MIGRATED),
-            InventoryRecord(name="pending-repo", project="proj", migration_status=MigrationStatus.WAITTING),
-        ]
-    )
-    inv_client = Inventory(spreadsheet=seeded_sheet)
+    inv_client = _InMemoryInventory({("already-migrated", "proj"): _MigrationStatus.MIGRATED, ("pending-repo", "proj"): _MigrationStatus.WAITING})
 
     runner = MigrationTool(
         settings=MigrationSettings(),
@@ -593,8 +585,8 @@ units:
 
     migrated_rec = inv_client.get_repository("already-migrated", project="proj")
     pending_rec = inv_client.get_repository("pending-repo", project="proj")
-    assert migrated_rec is not None and migrated_rec.migration_status == MigrationStatus.MIGRATED
-    assert pending_rec is not None and pending_rec.migration_status == MigrationStatus.MIGRATED
+    assert migrated_rec is not None and migrated_rec.migration_status == _MigrationStatus.MIGRATED
+    assert pending_rec is not None and pending_rec.migration_status == _MigrationStatus.MIGRATED
 
     assert "`SKIPPED`: 1" in markdown
     assert "`SUCCEEDED`: 1" in markdown

@@ -15,7 +15,7 @@ dependencies = [
     "pyjwt[crypto]>=2.8.0",
     "requests>=2.31.0",
     "urllib3>=2.8.1",
-    "gh-repo-sync @ git+https://github.com/ilegra/gh-repo-sync.git@v1.1.11",
+    "gh-repo-sync @ git+https://github.com/ilegra/gh-repo-sync.git@v1.1.12",
 ]
 
 [tool.poetry]

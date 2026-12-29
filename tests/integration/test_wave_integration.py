@@ -1,5 +1,3 @@
-"""Integration test for FileWaveLoader + MigrationTool + ReportFormatter."""
-
 from __future__ import annotations
 
 import subprocess
@@ -66,6 +64,31 @@ class _PassPost(PostCheck):
 
     def execute(self, unit: MigrationUnit, migration_result: MigrationStageResult, context: WaveContext) -> CheckResult:
         return CheckResult(self.name, True, "ok")
+
+
+class _TrackingLock(OriginLock):
+    def __init__(self, calls: list[str]) -> None:
+        self._calls = calls
+
+    @property
+    def name(self) -> str:
+        return "track_lock"
+
+    def lock(self, unit: MigrationUnit, context: WaveContext) -> OriginLockResult:
+        self._calls.append(unit.name)
+        return OriginLockResult(unit_name=unit.name, passed=True, lock_name=self.name)
+
+    def unlock(self, unit: MigrationUnit, context: WaveContext) -> OriginLockResult:
+        return OriginLockResult(unit_name=unit.name, passed=True, lock_name=self.name)
+
+
+class _TrackingMigrator(Migrator):
+    def __init__(self, calls: list[str]) -> None:
+        self._calls = calls
+
+    def migrate(self, unit: MigrationUnit, context: WaveContext) -> MigrationStageResult:
+        self._calls.append(unit.name)
+        return MigrationStageResult(unit_name=unit.name, passed=True, origin_snapshot=OriginSnapshot(datetime.now(UTC), {"main": "abc"}))
 
 
 def test_given_yaml_manifest_when_running_end_to_end_wave_then_produces_succeeded_report(tmp_path: Path) -> None:
@@ -240,7 +263,6 @@ units:
     settings = MigrationSettings(origin_token="bb-admin-token", http_max_retries=0)
 
     with responses.RequestsMock() as rsps:
-        # repo-lock-ok: lock succeeds
         rsps.add(
             responses.GET, "https://api.bitbucket.org/2.0/repositories/acme-ws/repo-lock-ok/branch-restrictions", json={"values": []}, status=200
         )
@@ -250,14 +272,12 @@ units:
             json={"id": 1, "kind": "push", "pattern": "*"},
             status=201,
         )
-        # repo-lock-fail: lock returns HTTP 403
         rsps.add(
             responses.GET,
             "https://api.bitbucket.org/2.0/repositories/acme-ws/repo-lock-fail/branch-restrictions",
             json={"error": {"message": "Forbidden"}},
             status=403,
         )
-        # repo-inv-fail-rollback: lock succeeds, then inventory fails -> automatic unlock
         rsps.add(
             responses.GET,
             "https://api.bitbucket.org/2.0/repositories/acme-ws/repo-inv-fail-rollback/branch-restrictions",
@@ -474,8 +494,6 @@ class _MigrationStatus(Enum):
 
 
 class _InMemoryInventory:
-    """Minimal in-memory InventoryClient stub for wave integration testing."""
-
     def __init__(self, records: dict[tuple[str, str | None], _MigrationStatus]) -> None:
         self._records: dict[tuple[str, str | None], _MigrationStatus] = dict(records)
 
@@ -530,23 +548,6 @@ units:
             setup_calls.append(unit.name)
             return SetupResult(unit.name, True, "ok")
 
-    class _TrackingLock(OriginLock):
-        @property
-        def name(self) -> str:
-            return "track_lock"
-
-        def lock(self, unit: MigrationUnit, context: WaveContext) -> OriginLockResult:
-            lock_calls.append(unit.name)
-            return OriginLockResult(unit_name=unit.name, passed=True, lock_name=self.name)
-
-        def unlock(self, unit: MigrationUnit, context: WaveContext) -> OriginLockResult:
-            return OriginLockResult(unit_name=unit.name, passed=True, lock_name=self.name)
-
-    class _TrackingMigrator(Migrator):
-        def migrate(self, unit: MigrationUnit, context: WaveContext) -> MigrationStageResult:
-            migrate_calls.append(unit.name)
-            return MigrationStageResult(unit_name=unit.name, passed=True, origin_snapshot=OriginSnapshot(datetime.now(UTC), {"main": "abc"}))
-
     class _TrackingPost(PostCheck):
         @property
         def name(self) -> str:
@@ -562,8 +563,8 @@ units:
         settings=MigrationSettings(),
         pre_checks=[_TrackingPre()],
         github_setup=_TrackingSetup(),
-        origin_lock=_TrackingLock(),
-        migrator=_TrackingMigrator(),
+        origin_lock=_TrackingLock(lock_calls),
+        migrator=_TrackingMigrator(migrate_calls),
         post_checks=[_TrackingPost()],
         inventory_client=inv_client,
     )
@@ -615,17 +616,12 @@ units:
 
     migrate_calls: list[str] = []
 
-    class _TrackingMigrator(Migrator):
-        def migrate(self, unit: MigrationUnit, context: WaveContext) -> MigrationStageResult:
-            migrate_calls.append(unit.name)
-            return MigrationStageResult(unit_name=unit.name, passed=True, origin_snapshot=OriginSnapshot(datetime.now(UTC), {"main": "abc"}))
-
     inv_client = _InMemoryInventory({("dual-active-repo", "proj"): _MigrationStatus.WAITING})
     runner = MigrationTool(
         settings=MigrationSettings(),
         pre_checks=[_PassPre()],
         github_setup=_PassSetup(),
-        migrator=_TrackingMigrator(),
+        migrator=_TrackingMigrator(migrate_calls),
         post_checks=[_PassPost()],
         inventory_client=inv_client,
     )
@@ -671,18 +667,6 @@ units:
     lock_calls: list[str] = []
     pipeline_calls: list[str] = []
 
-    class _TrackingLock(OriginLock):
-        @property
-        def name(self) -> str:
-            return "track_lock"
-
-        def lock(self, unit: MigrationUnit, context: WaveContext) -> OriginLockResult:
-            lock_calls.append(unit.name)
-            return OriginLockResult(unit_name=unit.name, passed=True, lock_name=self.name)
-
-        def unlock(self, unit: MigrationUnit, context: WaveContext) -> OriginLockResult:
-            return OriginLockResult(unit_name=unit.name, passed=True, lock_name=self.name)
-
     class _TrackingPipeline(PipelineMigrator):
         @property
         def name(self) -> str:
@@ -697,7 +681,7 @@ units:
         settings=MigrationSettings(),
         pre_checks=[_PassPre()],
         github_setup=_PassSetup(),
-        origin_lock=_TrackingLock(),
+        origin_lock=_TrackingLock(lock_calls),
         migrator=_PassMigrator(),
         pipeline_migrators=[_TrackingPipeline()],
         post_checks=[_PassPost()],
@@ -736,17 +720,12 @@ units:
 
     migrate_calls: list[str] = []
 
-    class _TrackingMigrator(Migrator):
-        def migrate(self, unit: MigrationUnit, context: WaveContext) -> MigrationStageResult:
-            migrate_calls.append(unit.name)
-            return MigrationStageResult(unit_name=unit.name, passed=True, origin_snapshot=OriginSnapshot(datetime.now(UTC), {"main": "abc"}))
-
     inv_client = _InMemoryInventory({("finalized-repo", "proj"): _MigrationStatus.MIGRATED})
     runner = MigrationTool(
         settings=MigrationSettings(),
         pre_checks=[_PassPre()],
         github_setup=_PassSetup(),
-        migrator=_TrackingMigrator(),
+        migrator=_TrackingMigrator(migrate_calls),
         post_checks=[_PassPost()],
         inventory_client=inv_client,
     )
@@ -762,47 +741,3 @@ units:
     assert migrate_calls == []
     stored = inv_client.get_repository("finalized-repo", project="proj")
     assert stored is not None and stored.migration_status == _MigrationStatus.MIGRATED
-
-
-def test_given_mixed_wave_with_locked_and_unlocked_units_when_running_wave_then_updates_per_unit_target_statuses(tmp_path: Path) -> None:
-    manifest = tmp_path / "wave_mixed_statuses.yaml"
-    manifest.write_text(
-        """
-units:
-  - name: locked-repo
-    origin_url: https://bitbucket.org/acme-ws/locked-repo.git
-    destination_url: https://github.com/acme/locked-repo.git
-    project: proj
-    lock_origin: true
-  - name: unlocked-repo
-    origin_url: https://bitbucket.org/acme-ws/unlocked-repo.git
-    destination_url: https://github.com/acme/unlocked-repo.git
-    project: proj
-    lock_origin: false
-""",
-        encoding="utf-8",
-    )
-
-    inv_client = _InMemoryInventory({("locked-repo", "proj"): _MigrationStatus.WAITING, ("unlocked-repo", "proj"): _MigrationStatus.WAITING})
-    runner = MigrationTool(
-        settings=MigrationSettings(),
-        pre_checks=[_PassPre()],
-        github_setup=_PassSetup(),
-        migrator=_PassMigrator(),
-        post_checks=[_PassPost()],
-        inventory_client=inv_client,
-    )
-
-    report = runner.run(manifest)
-    by_name = {r.unit.name: r for r in report.records}
-
-    assert report.status_counts[UnitStatus.SUCCEEDED] == 2
-    assert by_name["locked-repo"].inventory_result is not None
-    assert by_name["locked-repo"].inventory_result.target_status == "migrated"
-    assert by_name["unlocked-repo"].inventory_result is not None
-    assert by_name["unlocked-repo"].inventory_result.target_status == "active_in_both"
-
-    locked_stored = inv_client.get_repository("locked-repo", project="proj")
-    unlocked_stored = inv_client.get_repository("unlocked-repo", project="proj")
-    assert locked_stored is not None and locked_stored.migration_status == _MigrationStatus.MIGRATED
-    assert unlocked_stored is not None and unlocked_stored.migration_status == _MigrationStatus.ACTIVE_IN_BOTH

@@ -1,5 +1,3 @@
-"""Step 6: Core Inventory Update stage using an injected InventoryClient."""
-
 from __future__ import annotations
 
 import logging

@@ -1,5 +1,3 @@
-"""Per-unit parallel MigrationTool and UnitRunner orchestration."""
-
 from __future__ import annotations
 
 import logging
@@ -166,15 +164,17 @@ class UnitRunner:
                     error_summary = f"{error_summary}; Pipeline rollback failed ({rb.migrator_name}): {rollback_err}"
 
         lock_res = record.origin_lock_result
-        if lock_res is not None and lock_res.passed:
-            if lock_res.already_in_target_state:
-                logger.info("Unit '%s': skipping origin lock rollback (already in target state)", record.unit.name)
-            else:
-                unlock_res = self._rollback_origin_lock(record.unit, context)
-                record.origin_unlock_result = unlock_res
-                if unlock_res is not None and not unlock_res.passed:
-                    rollback_err = unlock_res.message or "Origin unlock rollback failed."
-                    error_summary = f"{error_summary}; Rollback failed: {rollback_err}"
+        if lock_res is None or not lock_res.passed:
+            return error_summary
+        if lock_res.already_in_target_state:
+            logger.info("Unit '%s': skipping origin lock rollback (already in target state)", record.unit.name)
+            return error_summary
+
+        unlock_res = self._rollback_origin_lock(record.unit, context)
+        record.origin_unlock_result = unlock_res
+        if unlock_res is not None and not unlock_res.passed:
+            rollback_err = unlock_res.message or "Origin unlock rollback failed."
+            error_summary = f"{error_summary}; Rollback failed: {rollback_err}"
 
         return error_summary
 

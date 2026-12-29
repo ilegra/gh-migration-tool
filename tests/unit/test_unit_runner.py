@@ -1,5 +1,3 @@
-"""Unit tests for UnitRunner per-unit migration orchestration and rollbacks."""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -441,19 +439,6 @@ class TestUnitRunner:
         origin_lock.lock.assert_not_called()
         inventory.update_progress.assert_called_once_with(repository_name="repo-a", status="active_in_both", project=None)
 
-    def test_given_failing_origin_lock_when_running_unit_then_stops_at_origin_lock_failed_and_skips_inventory(self) -> None:
-        origin_lock = MagicMock(spec=OriginLock)
-        origin_lock.name = "bb-lock"
-        origin_lock.lock.return_value = OriginLockResult(unit_name="repo-a", passed=False, lock_name="bb-lock", message="403")
-        inventory = MagicMock()
-        runner = _make_runner(inventory_client=inventory, origin_lock=origin_lock)
-
-        record = runner.run(_unit(), _context())
-
-        assert record.status == UnitStatus.ORIGIN_LOCK_FAILED
-        assert record.error_summary == "403"
-        inventory.update_progress.assert_not_called()
-
     def test_given_inventory_update_failure_after_lock_when_running_unit_then_rolls_back_only_if_newly_locked(self) -> None:
         origin_lock = MagicMock(spec=OriginLock)
         origin_lock.name = "bb-lock"
@@ -693,17 +678,22 @@ class TestUnitRunner:
         post_check.execute.assert_not_called()
         inventory.update_progress.assert_not_called()
 
-    def test_given_unlocked_unit_already_active_in_both_when_running_unit_then_skips_with_active_in_both_target_status(self) -> None:
+    @pytest.mark.parametrize(
+        ("unit_name", "migration_status"), [("repo-dual", _MigrationStatus.ACTIVE_IN_BOTH), ("repo-final", _MigrationStatus.MIGRATED)]
+    )
+    def test_given_unlocked_unit_at_active_in_both_or_migrated_when_running_unit_then_skips_without_downgrade(
+        self, unit_name: str, migration_status: _MigrationStatus
+    ) -> None:
         migrator = MagicMock(spec=Migrator)
         inventory = MagicMock()
-        inventory.get_repository.return_value = SimpleNamespace(migration_status=_MigrationStatus.ACTIVE_IN_BOTH)
+        inventory.get_repository.return_value = SimpleNamespace(migration_status=migration_status)
         runner = _make_runner(inventory_client=inventory, migrator=migrator)
 
-        record = runner.run(_unit("repo-dual", lock_origin=False), _context())
+        record = runner.run(_unit(unit_name, lock_origin=False), _context())
 
         assert record.status == UnitStatus.SKIPPED
         assert record.inventory_result is not None
-        assert record.inventory_result.unit_name == "repo-dual"
+        assert record.inventory_result.unit_name == unit_name
         assert record.inventory_result.passed is True
         assert record.inventory_result.target_status == "active_in_both"
         assert "active_in_both" in record.inventory_result.message
@@ -729,21 +719,6 @@ class TestUnitRunner:
         origin_lock.lock.assert_called_once()
         assert events == ["exec:pm"]
         inventory.update_progress.assert_called_once_with(repository_name="repo-cutover", status="migrated", project=None)
-
-    def test_given_migrated_unit_rerun_with_lock_origin_false_when_running_unit_then_skips_without_downgrade(self) -> None:
-        migrator = MagicMock(spec=Migrator)
-        inventory = MagicMock()
-        inventory.get_repository.return_value = SimpleNamespace(migration_status=_MigrationStatus.MIGRATED)
-        runner = _make_runner(inventory_client=inventory, migrator=migrator)
-
-        record = runner.run(_unit("repo-final", lock_origin=False), _context())
-
-        assert record.status == UnitStatus.SKIPPED
-        assert record.inventory_result is not None
-        assert record.inventory_result.passed is True
-        assert record.inventory_result.target_status == "active_in_both"
-        migrator.migrate.assert_not_called()
-        inventory.update_progress.assert_not_called()
 
     def test_given_failed_previous_unit_not_marked_migrated_when_running_unit_then_runs_all_stages_normally(self) -> None:
         inventory = MagicMock()

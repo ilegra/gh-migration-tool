@@ -29,10 +29,10 @@ responses = ">=0.25,<0.27"
 ruff = ">=0.17.8"
 mypy = ">=2.5.0"
 bandit = "^1.7.10"
-pre-commit = "^4.0.0"
+pre-commit = "^4.7.0"
 types-PyYAML = "^6.0.12"
 types-requests = "^2.31.0"
-diff-cover = "<11"
+diff-cover = "<13"
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]

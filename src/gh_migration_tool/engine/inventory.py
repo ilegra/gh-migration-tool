@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from enum import Enum
 from typing import Any, Protocol, runtime_checkable
 
@@ -31,17 +32,32 @@ class PipelineInventoryClient(Protocol):
         """Return all pipeline records associated with the given project and repository."""
 
 
+def resolve_target_status(unit: MigrationUnit, settings: MigrationSettings) -> str:
+    """Resolve the target inventory status for a Migration Unit based on lock_origin.
+
+    Args:
+        unit: Migration Unit whose ``lock_origin`` flag determines the target status.
+        settings: Runtime migration settings providing locked and unlocked statuses.
+
+    Returns:
+        ``settings.inventory_target_status`` when ``unit.lock_origin`` is ``True``,
+        otherwise ``settings.inventory_unlocked_status``.
+    """
+    return settings.inventory_target_status if unit.lock_origin else settings.inventory_unlocked_status
+
+
 def is_unit_already_migrated(unit: MigrationUnit, settings: MigrationSettings, inventory_client: InventoryClient) -> bool:
-    """Return True if the unit is already marked at settings.inventory_target_status.
+    """Return True if the unit is already at its resolved target status or fully migrated.
 
     Args:
         unit: Migration Unit to check in the inventory.
-        settings: Runtime migration settings providing ``inventory_target_status``.
+        settings: Runtime migration settings providing locked and unlocked target statuses.
         inventory_client: Injected inventory client implementing ``get_repository``.
 
     Returns:
-        ``True`` if the repository exists in inventory with a status matching
-        ``settings.inventory_target_status`` (case-insensitive), ``False`` otherwise.
+        ``True`` if the repository exists in inventory with a status matching the
+        unit's resolved target status or ``settings.inventory_target_status``
+        (case-insensitive, preventing downgrade from locked to unlocked), ``False`` otherwise.
 
     Raises:
         ValueError: If ``inventory_client`` is ``None``.
@@ -58,17 +74,20 @@ def is_unit_already_migrated(unit: MigrationUnit, settings: MigrationSettings, i
         return False
 
     status_value = raw_status.value if isinstance(raw_status, Enum) else str(raw_status)
-    return str(status_value).strip().lower() == settings.inventory_target_status.strip().lower()
+    current_status = str(status_value).strip().lower()
+    target_status = resolve_target_status(unit, settings).strip().lower()
+    locked_status = settings.inventory_target_status.strip().lower()
+    return current_status in {target_status, locked_status}
 
 
 def update_inventory(
-    verified_units: list[MigrationUnit], settings: MigrationSettings, inventory_client: InventoryClient
+    verified_units: Sequence[MigrationUnit], settings: MigrationSettings, inventory_client: InventoryClient
 ) -> dict[str, InventoryUpdateResult]:
     """Update inventory status for all verified Migration Units.
 
     Args:
         verified_units: Migration Units that passed all prior stages.
-        settings: Runtime migration settings providing the target inventory status.
+        settings: Runtime migration settings providing locked and unlocked target statuses.
         inventory_client: Injected inventory client implementing ``update_progress``.
 
     Returns:
@@ -84,8 +103,8 @@ def update_inventory(
     if not verified_units:
         return results
 
-    target_status = settings.inventory_target_status
     for unit in verified_units:
+        target_status = resolve_target_status(unit, settings)
         try:
             inventory_client.update_progress(repository_name=unit.name, status=target_status, project=unit.project)
             results[unit.name] = InventoryUpdateResult(

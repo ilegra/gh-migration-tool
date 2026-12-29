@@ -34,7 +34,7 @@ from gh_migration_tool.destinations.github import GitHubApiSetup
 from gh_migration_tool.destinations.github.setup import update_repository_default_branch
 from gh_migration_tool.engine._concurrency import run_parallel_by_unit
 from gh_migration_tool.engine.git_sync import GitSyncMigrator, SourceDriftPostCheck
-from gh_migration_tool.engine.inventory import InventoryClient, is_unit_already_migrated, update_inventory
+from gh_migration_tool.engine.inventory import InventoryClient, is_unit_already_migrated, resolve_target_status, update_inventory
 from gh_migration_tool.engine.loader import FileWaveLoader
 from gh_migration_tool.engine.report import build_wave_report
 from gh_migration_tool.settings import MigrationSettings
@@ -77,7 +77,7 @@ class UnitRunner:
         except Exception as exc:
             return self._fail(record, UnitStatus.INVENTORY_CHECK_FAILED, f"Failed to check inventory status: {exc}")
         if already_migrated:
-            target_status = self.settings.inventory_target_status
+            target_status = resolve_target_status(unit, self.settings)
             skip_msg = f"Skipped: already at inventory status '{target_status}'."
             logger.info("Unit '%s': skipping (%s)", unit.name, skip_msg)
             record.status = UnitStatus.SKIPPED

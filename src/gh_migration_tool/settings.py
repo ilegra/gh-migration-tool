@@ -30,6 +30,7 @@ class MigrationSettings(BaseSettings):
     google_spreadsheet_id: str = Field("", validation_alias="GOOGLE_SPREADSHEET_ID")
     google_credentials_path: str | None = Field(None, validation_alias="GOOGLE_CREDENTIALS_PATH")
     inventory_target_status: str = Field("migrated", validation_alias="INVENTORY_TARGET_STATUS")
+    inventory_unlocked_status: str = Field("active_in_both", validation_alias="INVENTORY_UNLOCKED_STATUS")
 
     # Execution tuning
     max_workers: int = Field(4, validation_alias="MAX_WORKERS")

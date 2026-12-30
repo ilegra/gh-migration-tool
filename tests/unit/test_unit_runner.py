@@ -7,6 +7,7 @@ from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
+import responses
 
 from gh_migration_tool.contracts import (
     CheckResult,
@@ -840,3 +841,152 @@ class TestUnitRunnerDefaultBranch:
         assert record.status == UnitStatus.MIGRATION_FAILED
         assert "boom" in record.error_summary
         origin_lock.unlock.assert_called_once()
+
+    @staticmethod
+    def _context_with_token() -> WaveContext:
+        provider = MagicMock()
+        provider.get_token.return_value = "ghs_test_token"
+        return WaveContext(settings=MigrationSettings(http_max_retries=0), github_token_provider=provider)
+
+    @pytest.mark.parametrize("unit_default_branch", [None, ""])
+    @responses.activate
+    def test_given_unset_default_branch_and_inventory_default_branch_when_running_unit_then_patches_github_and_reuses_inventory_lookup(
+        self, unit_default_branch: str | None
+    ) -> None:
+        responses.add(responses.PATCH, "https://api.github.com/repos/org/repo-inv", json={"default_branch": "master"}, status=200)
+        inventory = MagicMock()
+        inventory.get_repository.return_value = SimpleNamespace(migration_status=_MigrationStatus.WAITING, default_branch="master")
+        unit = MigrationUnit(
+            name="repo-inv",
+            origin_url="https://bitbucket.org/ws/repo-inv.git",
+            destination_url="https://github.com/org/repo-inv.git",
+            default_branch=unit_default_branch,
+        )
+        runner = _make_runner(inventory_client=inventory)
+
+        record = runner.run(unit, self._context_with_token())
+
+        assert record.status == UnitStatus.SUCCEEDED
+        assert record.unit is unit
+        assert unit.default_branch == unit_default_branch
+        assert inventory.get_repository.call_count == 1
+        assert len(responses.calls) == 1
+        assert responses.calls[0].request.method == "PATCH"
+        assert responses.calls[0].request.body == b'{"default_branch": "master"}'
+
+    @responses.activate
+    def test_given_explicit_unit_default_branch_and_inventory_default_branch_when_running_unit_then_patches_github_with_unit_branch(self) -> None:
+        responses.add(responses.PATCH, "https://api.github.com/repos/org/repo-manifest", json={"default_branch": "release"}, status=200)
+        inventory = MagicMock()
+        inventory.get_repository.return_value = SimpleNamespace(migration_status=_MigrationStatus.WAITING, default_branch="master")
+        unit = MigrationUnit(
+            name="repo-manifest",
+            origin_url="https://bitbucket.org/ws/repo-manifest.git",
+            destination_url="https://github.com/org/repo-manifest.git",
+            default_branch="release",
+        )
+        runner = _make_runner(inventory_client=inventory)
+
+        record = runner.run(unit, self._context_with_token())
+
+        assert record.status == UnitStatus.SUCCEEDED
+        assert len(responses.calls) == 1
+        assert responses.calls[0].request.body == b'{"default_branch": "release"}'
+
+    @responses.activate
+    def test_given_inventory_default_branch_with_branch_mapping_when_running_unit_then_patches_github_with_mapped_branch(self) -> None:
+        responses.add(responses.PATCH, "https://api.github.com/repos/org/repo-mapped", json={"default_branch": "main"}, status=200)
+        inventory = MagicMock()
+        inventory.get_repository.return_value = SimpleNamespace(migration_status=_MigrationStatus.WAITING, default_branch="master")
+        unit = MigrationUnit(
+            name="repo-mapped",
+            origin_url="https://bitbucket.org/ws/repo-mapped.git",
+            destination_url="https://github.com/org/repo-mapped.git",
+            branch_mapping={"master": "main"},
+        )
+        runner = _make_runner(inventory_client=inventory)
+
+        record = runner.run(unit, self._context_with_token())
+
+        assert record.status == UnitStatus.SUCCEEDED
+        assert len(responses.calls) == 1
+        assert responses.calls[0].request.body == b'{"default_branch": "main"}'
+
+    @pytest.mark.parametrize(
+        "inventory_record",
+        [
+            None,
+            SimpleNamespace(migration_status=_MigrationStatus.WAITING),
+            SimpleNamespace(migration_status=_MigrationStatus.WAITING, default_branch=None),
+            SimpleNamespace(migration_status=_MigrationStatus.WAITING, default_branch=""),
+        ],
+    )
+    @responses.activate
+    def test_given_no_default_branch_in_manifest_or_inventory_when_running_unit_then_succeeds_without_patching_github(
+        self, inventory_record: Any
+    ) -> None:
+        inventory = MagicMock()
+        inventory.get_repository.return_value = inventory_record
+        runner = _make_runner(inventory_client=inventory)
+
+        record = runner.run(_unit("repo-gh-default"), self._context_with_token())
+
+        assert record.status == UnitStatus.SUCCEEDED
+        assert record.error_summary == ""
+        assert len(responses.calls) == 0
+
+    @responses.activate
+    def test_given_github_422_for_inventory_default_branch_when_running_unit_then_fails_migration_and_rolls_back_origin_lock(self) -> None:
+        responses.add(responses.PATCH, "https://api.github.com/repos/org/repo-inv-422", json={"message": "Validation Failed"}, status=422)
+        inventory = MagicMock()
+        inventory.get_repository.return_value = SimpleNamespace(migration_status=_MigrationStatus.WAITING, default_branch="missing-branch")
+        origin_lock = MagicMock(spec=OriginLock)
+        origin_lock.name = "bb-lock"
+        origin_lock.lock.return_value = OriginLockResult(unit_name="repo-inv-422", passed=True, lock_name="bb-lock")
+        origin_lock.unlock.return_value = OriginLockResult(unit_name="repo-inv-422", passed=True, lock_name="bb-lock")
+        runner = _make_runner(inventory_client=inventory, origin_lock=origin_lock)
+
+        record = runner.run(_unit("repo-inv-422", lock_origin=True), self._context_with_token())
+
+        assert record.status == UnitStatus.MIGRATION_FAILED
+        assert record.migration_result is not None
+        assert record.migration_result.passed is False
+        assert "missing-branch" in record.error_summary
+        assert "HTTP 422" in record.error_summary
+        assert record.origin_unlock_result is not None
+        assert record.origin_unlock_result.passed is True
+
+    @responses.activate
+    def test_given_inventory_default_branch_when_running_unit_then_downstream_pipeline_and_post_check_receive_effective_unit(self) -> None:
+        responses.add(responses.PATCH, "https://api.github.com/repos/org/repo-downstream", json={"default_branch": "develop"}, status=200)
+        observed_branches: list[str | None] = []
+
+        class _ObservingPipeline(PipelineMigrator):
+            @property
+            def name(self) -> str:
+                return "observing_pipeline"
+
+            def execute(self, unit: MigrationUnit, migration_result: MigrationStageResult, context: WaveContext) -> PipelineMigrationResult:
+                observed_branches.append(unit.default_branch)
+                return PipelineMigrationResult(migrator_name=self.name, passed=True)
+
+        class _ObservingPostCheck(PostCheck):
+            @property
+            def name(self) -> str:
+                return "observing_post"
+
+            def execute(self, unit: MigrationUnit, migration_result: MigrationStageResult, context: WaveContext) -> CheckResult:
+                observed_branches.append(unit.default_branch)
+                return CheckResult(self.name, True)
+
+        inventory = MagicMock()
+        inventory.get_repository.return_value = SimpleNamespace(migration_status=_MigrationStatus.WAITING, default_branch="develop")
+        unit = _unit("repo-downstream")
+        runner = _make_runner(inventory_client=inventory, pipeline_migrators=[_ObservingPipeline()], post_checks=[_ObservingPostCheck()])
+
+        record = runner.run(unit, self._context_with_token())
+
+        assert record.status == UnitStatus.SUCCEEDED
+        assert observed_branches == ["develop", "develop"]
+        assert record.unit is unit
+        assert unit.default_branch is None

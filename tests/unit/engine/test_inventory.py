@@ -8,7 +8,13 @@ from unittest.mock import MagicMock
 import pytest
 
 from gh_migration_tool.contracts import MigrationUnit
-from gh_migration_tool.engine.inventory import is_unit_already_migrated, resolve_target_status, update_inventory
+from gh_migration_tool.engine.inventory import (
+    is_record_already_migrated,
+    is_unit_already_migrated,
+    resolve_default_branch,
+    resolve_target_status,
+    update_inventory,
+)
 from gh_migration_tool.settings import MigrationSettings
 
 
@@ -169,3 +175,84 @@ def test_given_none_inventory_client_when_checking_inventory_then_raises_value_e
 
     with pytest.raises(ValueError, match="inventory_client"):
         is_unit_already_migrated(_unit(), settings, inventory_client=cast(Any, None))
+
+
+def test_given_inventory_record_at_target_status_when_checking_record_migrated_then_returns_true() -> None:
+    settings = MigrationSettings(INVENTORY_TARGET_STATUS="migrated", INVENTORY_UNLOCKED_STATUS="active_in_both")
+    record = SimpleNamespace(migration_status=_MigrationStatus.MIGRATED)
+
+    assert is_record_already_migrated(record, _unit(lock_origin=True), settings) is True
+
+
+@pytest.mark.parametrize("record", [None, SimpleNamespace(migration_status=None), SimpleNamespace(migration_status=_MigrationStatus.WAITING)])
+def test_given_none_or_unmigrated_inventory_record_when_checking_record_migrated_then_returns_false(record: Any) -> None:
+    settings = MigrationSettings(INVENTORY_TARGET_STATUS="migrated")
+
+    assert is_record_already_migrated(record, _unit(lock_origin=True), settings) is False
+
+
+def test_given_explicit_unit_default_branch_when_resolving_default_branch_then_unit_takes_precedence_over_inventory() -> None:
+    unit = MigrationUnit(
+        name="service-a",
+        origin_url="https://bitbucket.org/org/service-a.git",
+        destination_url="https://github.com/org/service-a.git",
+        default_branch="  release  ",
+        branch_mapping={"release": "main", "master": "main"},
+    )
+    record = SimpleNamespace(default_branch="master")
+
+    assert resolve_default_branch(unit, record) == "release"
+
+
+@pytest.mark.parametrize("unit_default_branch", [None, "", "   "])
+def test_given_unset_unit_default_branch_and_inventory_branch_when_resolving_default_branch_then_returns_inventory_branch(
+    unit_default_branch: str | None,
+) -> None:
+    unit = MigrationUnit(
+        name="service-a",
+        origin_url="https://bitbucket.org/org/service-a.git",
+        destination_url="https://github.com/org/service-a.git",
+        default_branch=unit_default_branch,
+    )
+    record = SimpleNamespace(default_branch="  master  ")
+
+    assert resolve_default_branch(unit, record) == "master"
+
+
+def test_given_inventory_default_branch_in_branch_mapping_when_resolving_default_branch_then_returns_mapped_branch() -> None:
+    unit = MigrationUnit(
+        name="service-a",
+        origin_url="https://bitbucket.org/org/service-a.git",
+        destination_url="https://github.com/org/service-a.git",
+        branch_mapping={"master": "  main  "},
+    )
+    record = SimpleNamespace(default_branch="master")
+
+    assert resolve_default_branch(unit, record) == "main"
+
+
+def test_given_inventory_default_branch_not_in_branch_mapping_when_resolving_default_branch_then_returns_inventory_branch() -> None:
+    unit = MigrationUnit(
+        name="service-a",
+        origin_url="https://bitbucket.org/org/service-a.git",
+        destination_url="https://github.com/org/service-a.git",
+        branch_mapping={"develop": "dev"},
+    )
+    record = SimpleNamespace(default_branch="master")
+
+    assert resolve_default_branch(unit, record) == "master"
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        None,
+        SimpleNamespace(migration_status=_MigrationStatus.WAITING),
+        SimpleNamespace(default_branch=None),
+        SimpleNamespace(default_branch=""),
+        SimpleNamespace(default_branch="   "),
+        SimpleNamespace(default_branch=123),
+    ],
+)
+def test_given_missing_or_empty_inventory_default_branch_when_resolving_default_branch_then_returns_none(record: Any) -> None:
+    assert resolve_default_branch(_unit(), record) is None

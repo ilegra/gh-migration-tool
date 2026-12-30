@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,13 @@ from gh_migration_tool.destinations.github import GitHubApiSetup
 from gh_migration_tool.destinations.github.setup import update_repository_default_branch
 from gh_migration_tool.engine._concurrency import run_parallel_by_unit
 from gh_migration_tool.engine.git_sync import GitSyncMigrator, SourceDriftPostCheck
-from gh_migration_tool.engine.inventory import InventoryClient, is_unit_already_migrated, resolve_target_status, update_inventory
+from gh_migration_tool.engine.inventory import (
+    InventoryClient,
+    is_record_already_migrated,
+    resolve_default_branch,
+    resolve_target_status,
+    update_inventory,
+)
 from gh_migration_tool.engine.loader import FileWaveLoader
 from gh_migration_tool.engine.report import build_wave_report
 from gh_migration_tool.settings import MigrationSettings
@@ -71,7 +78,8 @@ class UnitRunner:
 
         logger.info("Unit '%s': starting inventory_check", unit.name)
         try:
-            already_migrated = is_unit_already_migrated(unit, self.settings, self._inventory_client)
+            inventory_record = self._inventory_client.get_repository(repository_name=unit.name, project=unit.project)
+            already_migrated = is_record_already_migrated(inventory_record, unit, self.settings)
         except Exception as exc:
             return self._fail(record, UnitStatus.INVENTORY_CHECK_FAILED, f"Failed to check inventory status: {exc}")
         if already_migrated:
@@ -82,6 +90,11 @@ class UnitRunner:
             record.inventory_result = InventoryUpdateResult(unit_name=unit.name, passed=True, target_status=target_status, message=skip_msg)
             return record
         logger.info("Unit '%s': completed inventory_check (not yet migrated)", unit.name)
+
+        resolved_default_branch = resolve_default_branch(unit, inventory_record)
+        if resolved_default_branch and not (isinstance(unit.default_branch, str) and unit.default_branch.strip()):
+            logger.info("Unit '%s': resolved default branch '%s' from inventory", unit.name, resolved_default_branch)
+        effective_unit = replace(unit, default_branch=resolved_default_branch) if resolved_default_branch != unit.default_branch else unit
 
         logger.info("Unit '%s': starting pre_checks", unit.name)
         record.pre_checks = self._run_pre_checks(unit, context)
@@ -115,18 +128,18 @@ class UnitRunner:
             return self._fail(record, UnitStatus.MIGRATION_FAILED, error_summary)
         logger.info("Unit '%s': completed migration", unit.name)
 
-        if unit.default_branch:
-            logger.info("Unit '%s': setting default branch to '%s'", unit.name, unit.default_branch)
-            ok, err = self._run_set_default_branch(unit, context)
+        if effective_unit.default_branch:
+            logger.info("Unit '%s': setting default branch to '%s'", unit.name, effective_unit.default_branch)
+            ok, err = self._run_set_default_branch(effective_unit, context)
             if not ok:
                 mig_result.passed = False
                 mig_result.errors.append(err)
                 error_summary = self._rollback(record, context, err, trigger_stage="migration")
                 return self._fail(record, UnitStatus.MIGRATION_FAILED, error_summary)
-            logger.info("Unit '%s': completed setting default branch to '%s'", unit.name, unit.default_branch)
+            logger.info("Unit '%s': completed setting default branch to '%s'", unit.name, effective_unit.default_branch)
 
         logger.info("Unit '%s': starting pipeline_migrators", unit.name)
-        record.pipeline_migrations = self._run_pipeline_migrators(unit, mig_result, context, write_state)
+        record.pipeline_migrations = self._run_pipeline_migrators(effective_unit, mig_result, context, write_state)
         if not all(r.passed for r in record.pipeline_migrations):
             failed_msgs = [r.message for r in record.pipeline_migrations if not r.passed and r.message]
             error_summary = self._rollback(
@@ -136,7 +149,7 @@ class UnitRunner:
         logger.info("Unit '%s': completed pipeline_migrators", unit.name)
 
         logger.info("Unit '%s': starting post_checks", unit.name)
-        record.post_checks = self._run_post_checks(unit, mig_result, context)
+        record.post_checks = self._run_post_checks(effective_unit, mig_result, context)
         if not all(c.passed for c in record.post_checks):
             failed_msgs = [c.message for c in record.post_checks if not c.passed and c.message]
             error_summary = self._rollback(record, context, "; ".join(failed_msgs) or "Post-check failed.", trigger_stage="post_checks")

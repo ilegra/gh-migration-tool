@@ -741,3 +741,71 @@ units:
     assert migrate_calls == []
     stored = inv_client.get_repository("finalized-repo", project="proj")
     assert stored is not None and stored.migration_status == _MigrationStatus.MIGRATED
+
+
+def test_given_manifest_without_default_branch_and_inventory_default_branch_with_mapping_when_running_wave_then_patches_mapped_default_branch_with_single_lookup(
+    tmp_path: Path,
+) -> None:
+    manifest = tmp_path / "wave_inventory_default_branch.yaml"
+    manifest.write_text(
+        """
+units:
+  - name: mapped-repo
+    origin_url: https://bitbucket.org/acme-ws/mapped-repo.git
+    destination_url: https://github.com/acme/mapped-repo.git
+    project: proj
+    branch_mapping:
+      master: main
+  - name: unconfigured-repo
+    origin_url: https://bitbucket.org/acme-ws/unconfigured-repo.git
+    destination_url: https://github.com/acme/unconfigured-repo.git
+    project: proj
+""",
+        encoding="utf-8",
+    )
+
+    class _InventoryWithDefaultBranch:
+        def __init__(self) -> None:
+            self.get_calls: list[str] = []
+            self.records: dict[tuple[str, str | None], SimpleNamespace] = {
+                ("mapped-repo", "proj"): SimpleNamespace(
+                    name="mapped-repo", project="proj", migration_status=_MigrationStatus.WAITING, default_branch="master"
+                ),
+                ("unconfigured-repo", "proj"): SimpleNamespace(
+                    name="unconfigured-repo", project="proj", migration_status=_MigrationStatus.WAITING, default_branch=None
+                ),
+            }
+
+        def get_repository(self, repository_name: str, project: str | None = None) -> SimpleNamespace | None:
+            self.get_calls.append(repository_name)
+            return self.records.get((repository_name, project))
+
+        def update_progress(self, repository_name: str, status: str, project: str | None = None) -> SimpleNamespace:
+            rec = self.records[(repository_name, project)]
+            rec.migration_status = _MigrationStatus(status.strip().lower())
+            return rec
+
+    inv_client = _InventoryWithDefaultBranch()
+    token_provider = MagicMock()
+    token_provider.get_token.return_value = "ghs_integration_token"
+
+    with responses.RequestsMock() as rsps:
+        rsps.add(responses.PATCH, "https://api.github.com/repos/acme/mapped-repo", json={"default_branch": "main"}, status=200)
+
+        runner = MigrationTool(
+            settings=MigrationSettings(http_max_retries=0),
+            pre_checks=[_PassPre()],
+            github_setup=_PassSetup(),
+            migrator=_PassMigrator(),
+            post_checks=[_PassPost()],
+            token_provider=token_provider,
+            inventory_client=inv_client,
+        )
+        report = runner.run(manifest)
+
+        assert len(rsps.calls) == 1
+        assert rsps.calls[0].request.url == "https://api.github.com/repos/acme/mapped-repo"
+        assert rsps.calls[0].request.body == b'{"default_branch": "main"}'
+
+    assert report.status_counts[UnitStatus.SUCCEEDED] == 2
+    assert sorted(inv_client.get_calls) == ["mapped-repo", "unconfigured-repo"]

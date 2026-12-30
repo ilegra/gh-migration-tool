@@ -44,6 +44,65 @@ def resolve_target_status(unit: MigrationUnit, settings: MigrationSettings) -> s
     return settings.inventory_target_status if unit.lock_origin else settings.inventory_unlocked_status
 
 
+def is_record_already_migrated(inventory_record: Any, unit: MigrationUnit, settings: MigrationSettings) -> bool:
+    """Return True if an already-fetched inventory record is at its target status or fully migrated.
+
+    Args:
+        inventory_record: Record returned by ``InventoryClient.get_repository``, or ``None``.
+        unit: Migration Unit to evaluate.
+        settings: Runtime migration settings providing locked and unlocked target statuses.
+
+    Returns:
+        ``True`` if ``inventory_record`` has a status matching the unit's resolved target
+        status or ``settings.inventory_target_status`` (case-insensitive), ``False`` otherwise.
+    """
+    if inventory_record is None:
+        return False
+
+    raw_status = getattr(inventory_record, "migration_status", None)
+    if raw_status is None:
+        return False
+
+    status_value = raw_status.value if isinstance(raw_status, Enum) else str(raw_status)
+    current_status = str(status_value).strip().lower()
+    target_status = resolve_target_status(unit, settings).strip().lower()
+    locked_status = settings.inventory_target_status.strip().lower()
+    return current_status in {target_status, locked_status}
+
+
+def resolve_default_branch(unit: MigrationUnit, inventory_record: Any = None) -> str | None:
+    """Resolve the target GitHub default branch for a Migration Unit.
+
+    Precedence:
+    1. ``unit.default_branch`` when explicitly set (non-empty string) in the wave manifest.
+    2. ``inventory_record.default_branch`` when present (non-empty string), remapped
+       through ``unit.branch_mapping`` if a mapping exists for that source branch.
+    3. ``None`` when neither source provides a default branch (preserves GitHub default).
+
+    Args:
+        unit: Migration Unit being executed.
+        inventory_record: Optional inventory record returned by ``InventoryClient.get_repository``.
+
+    Returns:
+        Resolved target default branch name, or ``None`` when unset.
+    """
+    if isinstance(unit.default_branch, str) and unit.default_branch.strip():
+        return unit.default_branch.strip()
+
+    if inventory_record is None:
+        return None
+
+    raw_inv_branch = getattr(inventory_record, "default_branch", None)
+    if not isinstance(raw_inv_branch, str) or not raw_inv_branch.strip():
+        return None
+
+    source_branch = raw_inv_branch.strip()
+    mapped_branch = unit.branch_mapping.get(source_branch)
+    if isinstance(mapped_branch, str) and mapped_branch.strip():
+        return mapped_branch.strip()
+    return source_branch
+
+
 def is_unit_already_migrated(unit: MigrationUnit, settings: MigrationSettings, inventory_client: InventoryClient) -> bool:
     """Return True if the unit is already at its resolved target status or fully migrated.
 
@@ -64,18 +123,7 @@ def is_unit_already_migrated(unit: MigrationUnit, settings: MigrationSettings, i
         raise ValueError("inventory_client must be provided via dependency injection.")
 
     existing = inventory_client.get_repository(repository_name=unit.name, project=unit.project)
-    if existing is None:
-        return False
-
-    raw_status = getattr(existing, "migration_status", None)
-    if raw_status is None:
-        return False
-
-    status_value = raw_status.value if isinstance(raw_status, Enum) else str(raw_status)
-    current_status = str(status_value).strip().lower()
-    target_status = resolve_target_status(unit, settings).strip().lower()
-    locked_status = settings.inventory_target_status.strip().lower()
-    return current_status in {target_status, locked_status}
+    return is_record_already_migrated(existing, unit, settings)
 
 
 def update_inventory(
